@@ -4,7 +4,7 @@ set -euo pipefail
 version=$1
 sha256=$2
 archive="build/upstream/quickjs-$version.tar.gz"
-source_dir=build/source
+source_dir="build/source/$sha256"
 mkdir -p build/upstream "$source_dir"
 if [[ ! -s "$archive" ]]; then
     curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \

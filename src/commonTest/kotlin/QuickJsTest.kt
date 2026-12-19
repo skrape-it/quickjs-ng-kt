@@ -27,6 +27,24 @@ class QuickJsTest {
     }
 
     @Test
+    fun rejectsOversizeInputsBeforeCallingTheEngine() {
+        openQuickJs().use { js ->
+            assertFailsWith<IllegalArgumentException> { js.evaluate("x".repeat(1_048_577)) }
+            assertEquals("42", js.evaluate("6 * 7"))
+        }
+    }
+
+    @Test
+    fun boundsConvertedStringsAndStopsAfterAConversionFailure() {
+        for (source in listOf("'a'.repeat(4194305)", "({toString(){throw Error('invalid')}})")) {
+            openQuickJs().use { js ->
+                assertFailsWith<IllegalStateException> { js.evaluate(source) }
+                assertFailsWith<IllegalStateException> { js.evaluate("42") }
+            }
+        }
+    }
+
+    @Test
     fun interruptsBusyLoops() {
         openQuickJs().use { js ->
             val failure = assertFailsWith<IllegalStateException> { js.evaluate("for (;;) {}") }

@@ -47,6 +47,28 @@ compiler execute permissions, as in the consumer. Only use matching trusted
 build output for bytecode. The consumer must carry the supplied notices forward.
 The supplemental `notices@txt` classifier is also published for KLIB consumers.
 
+## Exercise the DOM browser
+
+On the same Mac, install the browser build prerequisites (including Node and
+npm). Use a local skrape.it Git checkout that contains the
+[reviewed browser revision](https://github.com/skrapeit/skrape.it/commit/f7fd7793cdd47e58aa9793ec45bf862899225104).
+
+```sh
+bash verify-browser.sh ../skrape.it
+```
+
+This runs the local publication and consumer checks above. It exports the
+pinned Git tree into a new directory under `build/`, leaving the input checkout
+untouched. The [test patch](verification/worker.patch) uses the resolved
+compiler for both scripts, links all three workers against the SDK libraries and
+passes the SDK notices through to the worker bundle. It preserves skrape{it}'s C
+bridge, sandbox, TypeScript build and Kotlin runtime notices. The test runs the
+worker tests on the host plus the DOM JVM suite and the packaging check. It
+does not run Linux executables or publish any browser binaries.
+
+Keep the reference revision and the patch in sync. The public browser still
+builds independently until its SDK dependency can be resolved publicly.
+
 ## Release discipline
 
 `upstream.properties` pins the upstream version and exact archive SHA-256.
