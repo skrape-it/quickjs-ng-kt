@@ -1,8 +1,9 @@
 # quickjs-ng-kt
 
-This private Kotlin Multiplatform project exposes a small API for evaluating
-trusted synchronous JavaScript and three matching native SDKs for applications
-that own their C bridge.
+quickjs-ng-kt brings QuickJS-NG to Kotlin Multiplatform. It packages the native
+engine, its matching bytecode compiler and a small Kotlin API for trusted,
+synchronous JavaScript. [domBrowser](https://github.com/skrapeit/skrape.it/pull/357)
+uses the SDKs to run page scripts and supplies the DOM, browser APIs and isolation.
 
 ## Two revisions of QuickJS-NG 0.18.0
 
