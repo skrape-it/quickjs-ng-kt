@@ -1,6 +1,92 @@
+diff --git a/browser/dom/README.md b/browser/dom/README.md
+--- a/browser/dom/README.md
++++ b/browser/dom/README.md
+@@ -342,13 +342,16 @@ bundles the modules into one script and the pinned QuickJS-NG compiler turns tha
+ script into bytecode. Page scripts always enter the engine as source. Consumers
+ need neither Node.js nor npm.
+
+-The release script verifies the upstream archive digest and license before cross-compiling
+-the workers. See the [QuickJS license](worker/QUICKJS-LICENSE),
+-[polywasm license](worker/POLYWASM-LICENSE), [WPT license](worker/WPT-LICENSE.md)
+-and [parser notices](../../html-parser/src/commonMain/resources/META-INF/skrapeit-html-parser/THIRD-PARTY-NOTICES.txt).
+-The JVM artifact also includes `it/skrape/dom/NATIVE-NOTICES.txt`. The [notice generator](worker/notices.py)
+-reads the Unicode terms and additional copyright lines from the pinned QuickJS-NG
+-sources and the runtime notices from the Kotlin/Native distribution used for linking.
+-When upgrading Kotlin/Native, check the toolchain, sysroots and runtime licenses.
+-When upgrading QuickJS-NG, update the tag and archive digest in `worker/build.sh`
+-together, check the upstream license files and rebuild all workers and embedded bytecode.
++Gradle resolves the three native SDK classifiers of `it.skrape:quickjs-ng-kt:@version@`
++from Sonatype's snapshot repository. Only the worker build needs that repository.
++Each archive is checked against its SHA-256 pin before extraction. A local staging repository
++can be selected with `ORG_GRADLE_PROJECT_quickJsRepository`. Build the workers with the
++same SDK version on every architecture so the embedded bytecode matches the runtime.
++Snapshots expire. Use an immutable release and Maven Central before shipping a stable version.
++
++See the [QuickJS license](worker/QUICKJS-LICENSE), [polywasm license](worker/POLYWASM-LICENSE),
++[WPT license](worker/WPT-LICENSE.md) and [parser notices](../../html-parser/src/commonMain/resources/META-INF/skrapeit-html-parser/THIRD-PARTY-NOTICES.txt).
++The JVM artifact combines the SDK's engine and Unicode notices with the Kotlin/Native
++runtime licenses in `it/skrape/dom/NATIVE-NOTICES.txt`. When upgrading, check the license
++files, toolchain and sysroots, update the version and hashes in `worker/build.gradle.kts`,
++and rebuild all workers and embedded bytecode.
+diff --git a/browser/dom/worker/build.gradle.kts b/browser/dom/worker/build.gradle.kts
+--- a/browser/dom/worker/build.gradle.kts
++++ b/browser/dom/worker/build.gradle.kts
+@@ -1,6 +1,49 @@
++import java.io.OutputStream
++import java.security.DigestInputStream
++import java.security.MessageDigest
++import java.util.HexFormat
++
+ plugins { kotlin("multiplatform") version "2.5.0" }
+
+-repositories { mavenCentral() }
++repositories {
++    exclusiveContent {
++        forRepository {
++            maven {
++                url = uri(providers.gradleProperty("quickJsRepository").getOrElse(
++                    "https://central.sonatype.com/repository/maven-snapshots/",
++                ))
++                mavenContent { snapshotsOnly() }
++            }
++        }
++        filter { includeModule("it.skrape", "quickjs-ng-kt") }
++    }
++    mavenCentral()
++}
++
++// Pin every archive before extracting native code, including the host bytecode compiler.
++val quickJs = "it.skrape:quickjs-ng-kt:@version@"
++val sdkHashes = mapOf(
++    "macosArm64" to "@macosArm64@",
++    "linuxArm64" to "@linuxArm64@",
++    "linuxX64" to "@linuxX64@",
++)
++val resolveQuickJs by tasks.registering
++for ((target, hash) in sdkHashes) {
++    val sdk = configurations.create("quickJs" + target.replaceFirstChar(Char::uppercase))
++    dependencies.add(sdk.name, "$quickJs:$target@zip")
++    val unpack = tasks.register<Sync>(sdk.name) {
++        from(provider {
++            val archive = sdk.singleFile
++            val digest = MessageDigest.getInstance("SHA-256")
++            DigestInputStream(archive.inputStream(), digest).use { it.transferTo(OutputStream.nullOutputStream()) }
++            check(HexFormat.of().formatHex(digest.digest()) == hash) { "Unexpected QuickJS SDK for $target" }
++            zipTree(archive)
++        })
++        into(layout.buildDirectory.dir("sdk/$target"))
++        filesMatching("qjsc") { permissions { unix("755") } }
++    }
++    resolveQuickJs.configure { dependsOn(unpack) }
++}
+
+ kotlin {
+     jvmToolchain(25)
+diff --git a/browser/dom/worker/build.sh b/browser/dom/worker/build.sh
 --- a/browser/dom/worker/build.sh
 +++ b/browser/dom/worker/build.sh
-@@ -8,13 +8,7 @@
+@@ -7,15 +7,10 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+ sdk=$(xcrun --sdk macosx --show-sdk-path)
  deps="${KONAN_DATA_DIR:-$HOME/.konan}/dependencies"
  tools="$deps/llvm-21-aarch64-macos-essentials-97/bin"
 -mkdir -p build/{ng,mac,linux,x64}
@@ -12,12 +98,15 @@
 -echo '28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd  build/ng.tar.gz' | shasum -a 256 -c -
 -tar -xf build/ng.tar.gz -C build/ng --strip-components=1
 -diff -b QUICKJS-LICENSE build/ng/LICENSE
-+native=${QUICKJS_SDK:?Set QUICKJS_SDK to the directory of extracted SDKs}
++"$root/gradlew" -p . resolveQuickJs "$@"
++native="$PWD/build/sdk"
 +mkdir -p build/{mac,linux,x64}
-+cp "$native/macosArm64/QUICKJS-LICENSE" QUICKJS-LICENSE
++diff -b QUICKJS-LICENSE "$native/macosArm64/QUICKJS-LICENSE"
  # Type-check the page globals without lib.dom, then embed a standalone script.
  mkdir -p build/typescript
-@@ -46,25 +40,21 @@
+ cp package.json package-lock.json build/typescript/
+@@ -45,37 +40,33 @@ provision() {
+     "$konan/bin/konanc" build/probe.kt -target "$target" -o build/probe
  }
  if [[ ! -x "$tools/clang" ]]; then provision linux_arm64; fi
 +qjsc="$native/macosArm64/qjsc"
@@ -52,7 +141,8 @@
 +compile mac macosArm64 xcrun clang -isysroot "$sdk" -mmacosx-version-min=14.0
  linux() {
      local triple="$2-unknown-linux-gnu"
-@@ -73,8 +63,8 @@
+     local sysroot="$deps/$triple-gcc-8.3.0-glibc-$3-kernel-4.9-2/$triple/sysroot"
+     if [[ ! -d "$sysroot" ]]; then
          if [[ $1 == linux ]]; then provision linux_arm64; else provision linux_x64; fi
      fi
 -    compile "$1" "$tools/clang" --target="$triple" --sysroot="$sysroot"
@@ -64,7 +154,9 @@
 +linux x64 x86_64 2.19 linuxX64
  "$root/gradlew" -p . linkReleaseExecutableLinuxArm64 linkReleaseExecutableLinuxX64 \
      linkReleaseExecutableMacosArm64 jvmTest macosArm64Test "$@"
-@@ -85,5 +75,6 @@
+ out="$PWD/build/bundle/it/skrape/dom"
+@@ -84,6 +75,7 @@ for target in linuxX64 linuxArm64 macosArm64; do
+     cp "build/bin/$target/releaseExecutable/renderer.kexe" "$out/$target"
  done
  cp QUICKJS-LICENSE POLYWASM-LICENSE "$out/"
 -python3 -X utf8 notices.py > "$out/NATIVE-NOTICES.txt"
@@ -72,18 +164,21 @@
 +python3 -X utf8 notices.py >> "$out/NATIVE-NOTICES.txt"
  cp "$root/html-parser/src/commonMain/resources/META-INF/skrapeit-html-parser/THIRD-PARTY-NOTICES.txt" "$out/"
  (cd "$out" && shasum -a 256 linuxX64 linuxArm64 macosArm64 > SHA256SUMS)
+diff --git a/browser/dom/worker/notices.py b/browser/dom/worker/notices.py
 --- a/browser/dom/worker/notices.py
 +++ b/browser/dom/worker/notices.py
-@@ -2,5 +2,4 @@
+@@ -1,7 +1,6 @@
+ from pathlib import Path
 
  # Only the linked native runtime and embedded JS engine are distributed.
 -quickjs = Path("build/ng")
  licenses = Path(Path("build/konan.txt").read_text().strip()) / "licenses"
 
-@@ -13,18 +12,4 @@
+
+@@ -13,20 +12,6 @@ def section(title, text):
      print(f"--- {title} ---\n\n{text}\n")
 
--
+
 -# Additional file headers share the MIT terms in QUICKJS-LICENSE.
 -sources = ["quickjs.c", "quickjs-c-atomics.h", "libunicode.c", "libregexp.c", "dtoa.c", "list.h"]
 -copyrights = {
@@ -97,5 +192,7 @@
 -tables = read(quickjs / "libunicode-table.h")
 -start = tables.index("UNICODE LICENSE V3")
 -section("QuickJS-NG Unicode tables", tables[start:tables.index("*/", start)].strip())
-
+-
  for name in ("COPYRIGHT.txt", "LICENSE.txt", "NOTICE.txt"):
+     section(f"Kotlin/Native · {name}", read(licenses / name))
+ for name in (
