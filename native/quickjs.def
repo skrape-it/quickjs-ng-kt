@@ -1,0 +1,5 @@
+headers = quickjs_kt.h
+headerFilter = quickjs_kt.h
+package = it.skrape.quickjs.internal
+staticLibraries = libquickjs_kt.a libquickjs.a
+noStringConversion = qkt_eval qkt_result
