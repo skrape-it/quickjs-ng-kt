@@ -15,7 +15,9 @@ fi
 echo "$sha256  $archive" | shasum -a 256 -c -
 tar -xf "$archive" -C "$source_dir" --strip-components=1
 diff -b QUICKJS-LICENSE "$source_dir/LICENSE"
-python3 native/notices.py "$source_dir" > build/NOTICES.txt
+cat LICENSE > build/NOTICES.txt
+printf '\nQuickJS-NG %s\n\n' "$version" >> build/NOTICES.txt
+python3 native/notices.py "$source_dir" >> build/NOTICES.txt
 
 deps="${KONAN_DATA_DIR:-$HOME/.konan}/dependencies"
 tools="$deps/llvm-21-aarch64-macos-essentials-97/bin"

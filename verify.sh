@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+./gradlew downloadKotlinNativeDistribution
+konan=$(cat build/konan.txt)
+deps="${KONAN_DATA_DIR:-$HOME/.konan}/dependencies"
+echo "fun main() {}" > build/probe.kt
+for target in linux_x64 linux_arm64 macos_arm64; do
+    case "$target" in
+        linux_arm64) sysroot=aarch64-unknown-linux-gnu-gcc-8.3.0-glibc-2.25-kernel-4.9-2 ;;
+        linux_x64) sysroot=x86_64-unknown-linux-gnu-gcc-8.3.0-glibc-2.19-kernel-4.9-2 ;;
+        macos_arm64) sysroot=llvm-21-aarch64-macos-essentials-97 ;;
+    esac
+    if [[ ! -d "$deps/$sysroot" ]]; then
+        "$konan/bin/konanc" build/probe.kt -target "$target" -o build/probe
+    fi
+done
 ./gradlew macosArm64Test publishAllPublicationsToStagingRepository
 ./gradlew -p consumer runDebugExecutableMacosArm64 linkDebugExecutableLinuxX64 \
     linkDebugExecutableLinuxArm64 sdkMacosArm64 sdkLinuxX64 sdkLinuxArm64

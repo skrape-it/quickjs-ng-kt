@@ -10,11 +10,11 @@ repositories { mavenCentral() }
 val pin = Properties().apply { file("upstream.properties").inputStream().use(::load) }
 val upstream = pin.getProperty("version")
 group = "it.skrape"
-version = "$upstream-dev.1"
+version = "$upstream-1-SNAPSHOT"
 
 val sdk = layout.buildDirectory.dir("sdk")
 val prepareNative = tasks.register<Exec>("prepareNative") {
-    inputs.files("upstream.properties", "QUICKJS-LICENSE")
+    inputs.files("upstream.properties", "QUICKJS-LICENSE", "LICENSE")
     inputs.dir("native")
     outputs.dir(sdk)
     outputs.file(layout.buildDirectory.file("NOTICES.txt"))
@@ -44,6 +44,13 @@ kotlin {
 
 publishing {
     repositories {
+        if (providers.gradleProperty("centralSnapshot").orNull == "true") {
+            maven {
+                name = "mavenCentral"
+                url = uri("https://central.sonatype.com/repository/maven-snapshots/")
+                credentials(PasswordCredentials::class)
+            }
+        }
         maven {
             name = "staging"
             url = layout.buildDirectory.dir("maven").get().asFile.toURI()
@@ -54,7 +61,24 @@ publishing {
             name.set("QuickJS-NG for Kotlin/Native")
             description.set("Kotlin/Native bindings and matching native SDKs for QuickJS-NG $upstream")
             url.set("https://github.com/skrape-it/quickjs-ng-kt")
-            scm { url.set("https://github.com/skrape-it/quickjs-ng-kt") }
+            licenses {
+                license {
+                    name.set("MIT License")
+                    url.set("https://opensource.org/licenses/MIT")
+                    distribution.set("repo")
+                }
+            }
+            developers {
+                developer {
+                    id.set("christian-draeger")
+                    name.set("Christian Dräger")
+                }
+            }
+            scm {
+                url.set("https://github.com/skrape-it/quickjs-ng-kt")
+                connection.set("scm:git:https://github.com/skrape-it/quickjs-ng-kt.git")
+                developerConnection.set("scm:git:ssh://git@github.com/skrape-it/quickjs-ng-kt.git")
+            }
         }
         artifact(layout.buildDirectory.file("NOTICES.txt")) {
             builtBy(prepareNative)
@@ -67,6 +91,7 @@ publishing {
 for (target in listOf("macosArm64", "linuxX64", "linuxArm64")) {
     val bundle = tasks.register<Zip>("bundle" + target.replaceFirstChar(Char::uppercase)) {
         dependsOn(prepareNative)
+        from("LICENSE")
         from(sdk.map { it.dir(target) }) {
             include("libquickjs.a", "quickjs.h", "qjsc", "NOTICES.txt", "QUICKJS-LICENSE")
         }

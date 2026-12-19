@@ -15,7 +15,7 @@ compiles a script using the distributed host tool. No credentials are needed.
 
 ```kotlin
 commonMain.dependencies {
-    implementation("it.skrape:quickjs-ng-kt:0.18.0-dev.1")
+    implementation("it.skrape:quickjs-ng-kt:0.18.0-1-SNAPSHOT")
 }
 ```
 
@@ -39,7 +39,7 @@ the worker.
 
 ## Browser build tools
 
-Resolve `it.skrape:quickjs-ng-kt:0.18.0-dev.1:macosArm64@zip` on the build host.
+Resolve `it.skrape:quickjs-ng-kt:0.18.0-1-SNAPSHOT:macosArm64@zip` on the build host.
 The `linuxX64` and `linuxArm64` classifiers carry the respective target builds.
 Each ZIP includes `quickjs.h`, `libquickjs.a`, the MIT license and supplemental
 notices including Unicode v3. The macOS ZIP includes `qjsc`. Give the unpacked
@@ -79,7 +79,35 @@ compiler, all browser bytecode and workers from that revision. Run consumer and
 browser tests before adopting a new engine. The wrapper suffix versions our API
 independently of the upstream tag.
 
-Only a local Maven repository is configured. A public release requires an agreed
-wrapper license, a verified group and publishing authority, complete POM and
-source metadata, signing and a reviewed Central deployment. The group is
-provisional. No release or update job can publish packages.
+## Snapshots
+
+The wrapper uses the [MIT license](LICENSE). Keep the upstream and Unicode
+notices when redistributing the native code. This repository stays private.
+Snapshots are public, including source artifacts. They expire and may change.
+
+The manual `snapshot.yml` workflow publishes from `main` only. It tests a
+local Maven consumer before uploading to the Sonatype snapshot repository.
+Configure `ORG_GRADLE_PROJECT_SONATYPEUSERNAME` and
+`ORG_GRADLE_PROJECT_SONATYPEPASSWORD` as Actions secrets with a Central Portal
+token for `it.skrape`. The publishing step maps them to Gradle's Maven credentials.
+The release monitor has no publishing permissions. Stable releases need their
+own reviewed signing and deployment process.
+
+To publish from an authorized workstation, set `mavenCentralUsername` and
+`mavenCentralPassword` in the user's Gradle properties and run `bash verify.sh`
+first. Keep secrets out of the repository.
+
+```sh
+./gradlew --no-daemon -PcentralSnapshot=true publishAllPublicationsToMavenCentralRepository
+./gradlew -p consumer -PcentralSnapshot=true --refresh-dependencies runDebugExecutableMacosArm64
+```
+
+Add only the wrapper modules to the snapshot repository in consumer builds.
+
+```kotlin
+maven {
+    url = uri("https://central.sonatype.com/repository/maven-snapshots/")
+    mavenContent { snapshotsOnly() }
+    content { includeModuleByRegex("it[.]skrape", "quickjs-ng-kt(-.*)?") }
+}
+```

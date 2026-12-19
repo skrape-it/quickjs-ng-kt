@@ -1,0 +1,44 @@
+name: Publish QuickJS-NG snapshot
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickjs-snapshot
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: liberica
+          java-version: '25'
+      - name: Test the local publications and toolchain
+        run: bash verify.sh
+      - name: Publish the tested snapshot
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.ORG_GRADLE_PROJECT_SONATYPEUSERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.ORG_GRADLE_PROJECT_SONATYPEPASSWORD }}
+        run: |
+          test -n "$ORG_GRADLE_PROJECT_mavenCentralUsername"
+          test -n "$ORG_GRADLE_PROJECT_mavenCentralPassword"
+          ./gradlew --no-daemon -PcentralSnapshot=true publishAllPublicationsToMavenCentralRepository
+      - name: Verify the anonymous consumer
+        run: |
+          for delay in 10 30 60 120; do
+            sleep "$delay"
+            if ./gradlew -p consumer -PcentralSnapshot=true --refresh-dependencies --rerun-tasks \
+              runDebugExecutableMacosArm64 linkDebugExecutableLinuxX64 linkDebugExecutableLinuxArm64 \
+              sdkMacosArm64 sdkLinuxX64 sdkLinuxArm64; then
+              exit 0
+            fi
+          done
+          exit 1

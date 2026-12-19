@@ -3,11 +3,20 @@ import java.util.Properties
 plugins { kotlin("multiplatform") version "2.5.0" }
 
 val pin = Properties().apply { file("../upstream.properties").inputStream().use(::load) }
-val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-dev.1"
+val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-1-SNAPSHOT"
 
 repositories {
     exclusiveContent {
-        forRepository { maven { url = file("../build/maven").toURI() } }
+        forRepository {
+            maven {
+                url = if (providers.gradleProperty("centralSnapshot").orNull == "true") {
+                    uri("https://central.sonatype.com/repository/maven-snapshots/")
+                } else {
+                    file("../build/maven").toURI()
+                }
+                mavenContent { snapshotsOnly() }
+            }
+        }
         filter { includeGroup("it.skrape") }
     }
     mavenCentral()
