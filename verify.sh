@@ -16,6 +16,17 @@ for target in linux_x64 linux_arm64 macos_arm64; do
     fi
 done
 ./gradlew macosArm64Test publishAllPublicationsToStagingRepository
+# Do not publish absolute paths from the workstation or CI checkout in Kotlin IR.
+python3 - <<'CHECK_PATHS'
+from pathlib import Path
+from zipfile import ZipFile
+
+root = str(Path.cwd()).encode()
+for archive in Path("build/libs").glob("*-SNAPSHOT.klib"):
+    with ZipFile(archive) as klib:
+        if any(root in klib.read(name) for name in klib.namelist()):
+            raise SystemExit(f"Build path in {archive.name}")
+CHECK_PATHS
 ./gradlew -p consumer runDebugExecutableMacosArm64 linkDebugExecutableLinuxX64 \
     linkDebugExecutableLinuxArm64 sdkMacosArm64 sdkLinuxX64 sdkLinuxArm64
 sdk=consumer/build/sdk/macosArm64

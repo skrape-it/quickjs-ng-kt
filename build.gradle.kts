@@ -26,6 +26,9 @@ kotlin {
     for (platform in listOf(macosArm64(), linuxX64(), linuxArm64())) {
         val folder = sdk.get().dir(platform.name).asFile
         val main = platform.compilations.getByName("main")
+        main.compileTaskProvider.configure {
+            compilerOptions.freeCompilerArgs.add("-Xklib-relative-path-base=$projectDir")
+        }
         main.defaultSourceSet.kotlin.srcDir("src/interopMain/kotlin")
         main.cinterops.create("quickjs") {
             definitionFile.set(file("native/quickjs.def"))
