@@ -95,7 +95,12 @@ consumer has passed, use those pins for the public worker dependency. A local
 assume a separate runner generated identical binaries.
 Configure `ORG_GRADLE_PROJECT_SONATYPEUSERNAME` and
 `ORG_GRADLE_PROJECT_SONATYPEPASSWORD` as Actions secrets with a Central Portal
-token for `it.skrape`. The publishing step maps them to Gradle's Maven credentials.
+token for `it.skrape`. Replace the two placeholder values in
+[Actions secrets](https://github.com/skrape-it/quickjs-ng-kt/settings/secrets/actions)
+with the generated token's username and password. The publishing step rejects
+missing values and placeholders before invoking Gradle. It maps both secrets
+to Gradle credentials. No additional repository variables, environment or signing
+key are needed for this snapshot workflow.
 The release monitor has no publishing permissions. Stable releases need their
 own reviewed signing and deployment process.
 
