@@ -20,7 +20,14 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: liberica
-          java-version: '25'
+          java-version: |
+            17
+            25
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;30.0.16248370"
+      - name: Select NDK r30
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
       - name: Test the local publications and toolchain
         run: bash verify.sh
       - name: Record trusted SDK hashes for the browser
@@ -42,7 +49,7 @@ jobs:
           for delay in 10 30 60 120; do
             sleep "$delay"
             if ./gradlew -p consumer -PcentralSnapshot=true --refresh-dependencies --rerun-tasks \
-              runDebugExecutableMacosArm64 linkDebugExecutableLinuxX64 linkDebugExecutableLinuxArm64 \
+              runJvmConsumer assembleAndroidMain runDebugExecutableMacosArm64 linkConsumers \
               sdkMacosArm64 sdkLinuxX64 sdkLinuxArm64; then
               exit 0
             fi

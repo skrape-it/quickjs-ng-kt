@@ -1,7 +1,14 @@
 #include "quickjs_kt.h"
 #include <quickjs.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+uintptr_t qkt_thread(void) { return GetCurrentThreadId(); }
+#else
+#include <pthread.h>
 #include <time.h>
+uintptr_t qkt_thread(void) { return (uintptr_t)pthread_self(); }
+#endif
 
 struct QktRealm {
     JSRuntime *runtime;
@@ -12,9 +19,13 @@ struct QktRealm {
 };
 
 static uint64_t now(void) {
+#ifdef _WIN32
+    return GetTickCount64() * 1000000;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
 }
 
 static int interrupted(JSContext *ctx, void *owner) {
@@ -51,6 +62,8 @@ int qkt_size(QktRealm *realm) { return realm->length; }
 
 // The caller supplies a trailing zero outside length. Never accept bytecode as input.
 int qkt_eval(QktRealm *realm, const int8_t *script, int length) {
+    // A JVM virtual thread may resume on a different carrier between calls.
+    JS_UpdateStackTop(realm->runtime);
     JSContext *ctx = realm->context;
     if (realm->result) JS_FreeCString(ctx, realm->result);
     realm->result = NULL;

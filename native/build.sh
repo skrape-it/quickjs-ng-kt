@@ -1,24 +1,6 @@
 #!/usr/bin/env bash
-# The publisher builds all three targets on Apple Silicon using Kotlin/Native's sysroots.
 set -euo pipefail
-version=$1
-sha256=$2
-archive="build/upstream/quickjs-$version.tar.gz"
-source_dir="build/source/$sha256"
-mkdir -p build/upstream "$source_dir"
-if [[ ! -s "$archive" ]]; then
-    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \
-        "https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v$version" -o "$archive.part"
-    echo "$sha256  $archive.part" | shasum -a 256 -c -
-    mv "$archive.part" "$archive"
-fi
-echo "$sha256  $archive" | shasum -a 256 -c -
-tar -xf "$archive" -C "$source_dir" --strip-components=1
-diff -b QUICKJS-LICENSE "$source_dir/LICENSE"
-cat LICENSE > build/NOTICES.txt
-printf '\nQuickJS-NG %s\n\n' "$version" >> build/NOTICES.txt
-python3 native/notices.py "$source_dir" >> build/NOTICES.txt
-
+source_dir=$1
 deps="${KONAN_DATA_DIR:-$HOME/.konan}/dependencies"
 tools="$deps/llvm-21-aarch64-macos-essentials-97/bin"
 compile() {
@@ -44,10 +26,44 @@ linux() {
     test -d "$sysroot" || { echo "Missing Kotlin/Native sysroot $sysroot" >&2; exit 1; }
     compile "$1" "$tools/clang" --target="$triple" --sysroot="$sysroot"
 }
+apple() {
+    compile "$1" xcrun --sdk "$2" clang -isysroot "$(xcrun --sdk "$2" --show-sdk-path)" -target "$3"
+}
+windows() {
+    local sysroot="$deps/msys2-mingw-w64-x86_64-2/x86_64-w64-mingw32"
+    compile mingwX64 "$tools/clang" --target=x86_64-w64-windows-gnu --sysroot="$sysroot" -D_WIN32_WINNT=0x0601 -DWIN32_LEAN_AND_MEAN
+}
+# Limit peak compiler memory on the macOS publishing runner.
+batch() {
+    local pid failed=0
+    for pid in "$@"; do wait "$pid" || failed=1; done
+    return "$failed"
+}
+
 compile macosArm64 xcrun clang -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -mmacosx-version-min=14.0 &
 mac=$!
 linux linuxX64 x86_64 2.19 &
 x64=$!
-linux linuxArm64 aarch64 2.25
-wait "$mac"
-wait "$x64"
+linux linuxArm64 aarch64 2.25 &
+batch "$mac" "$x64" "$!"
+
+apple iosArm64 iphoneos arm64-apple-ios15.0 &
+device=$!
+apple iosSimulatorArm64 iphonesimulator arm64-apple-ios15.0-simulator &
+simulator=$!
+apple iosX64 iphonesimulator x86_64-apple-ios15.0-simulator &
+batch "$device" "$simulator" "$!"
+
+apple tvosArm64 appletvos arm64-apple-tvos15.0 &
+device=$!
+apple tvosSimulatorArm64 appletvsimulator arm64-apple-tvos15.0-simulator &
+simulator=$!
+windows &
+batch "$device" "$simulator" "$!"
+
+apple watchosArm64 watchos arm64_32-apple-watchos8.0 &
+device=$!
+apple watchosDeviceArm64 watchos arm64-apple-watchos8.0 &
+device64=$!
+apple watchosSimulatorArm64 watchsimulator arm64-apple-watchos8.0-simulator &
+batch "$device" "$device64" "$!"

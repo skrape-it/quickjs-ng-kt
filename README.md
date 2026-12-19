@@ -1,21 +1,54 @@
 # quickjs-ng-kt
 
-Private Kotlin/Native experiment with two consumers. A small Kotlin API evaluates
-trusted synchronous JavaScript. An application with its own C bridge can consume
-the exact same native QuickJS-NG build and the matching `qjsc` compiler.
+This private Kotlin Multiplatform project exposes a small API for evaluating
+trusted synchronous JavaScript and three matching native SDKs for applications
+that own their C bridge.
+
+## Two revisions of QuickJS-NG 0.18.0
+
+| Wrapper | Available from | Variants |
+| --- | --- | --- |
+| `0.18.0-1-SNAPSHOT` | Sonatype snapshots | macOS ARM64, Linux ARM64 and x64, with matching SDKs used in [PR #357](https://github.com/skrapeit/skrape.it/pull/357) |
+| `0.18.0-2-SNAPSHOT` | Local staging only | Twelve Kotlin/Native targets, JVM and Android, plus the same three browser SDKs |
 
 ## Reproduce the local Maven test
 
-The publisher currently runs on Apple Silicon with macOS 14+, Xcode, JDK 25,
-Kotlin 2.5.0, Python 3 and the Kotlin/Native LLVM and glibc cross-toolchains.
-Run `bash verify.sh` to compile, test, publish into `build/maven` and build a
-separate [consumer](consumer). It runs a macOS executable, cross-links Linux
-ARM64 and x64 programs, resolves all three SDK archives through Gradle and
-compiles a script using the distributed host tool. No credentials are needed.
+The publisher runs on Apple Silicon with macOS 14+, full Xcode including iOS,
+tvOS and watchOS SDKs, JDKs 25 and 17, Python 3 and Kotlin 2.5.0. Use JDK 25
+to run Gradle. Set `ANDROID_HOME` to an Android SDK with platform 37.0,
+build-tools 36.0.0 and NDK r30 (30.0.16248370). Use `ANDROID_NDK_HOME` for
+a standalone NDK. Building only the Android AAR skips the desktop toolchains.
+
+Run `bash verify.sh` to provision the Kotlin/Native sysroots, build the
+artifacts, run macOS and JVM tests and publish into `build/maven`. The
+independent [consumer](consumer) links all twelve native executables, runs
+macOS and JVM, builds the Android test APK, resolves all three SDK archives
+and compiles a script with the distributed host tool. No credentials are needed.
+To run additional tests with a matching Apple simulator or Android device, use
+`./gradlew iosSimulatorArm64Test` or `./gradlew -p consumer connectedAndroidDeviceTest`.
+
+| KMP target | Bundled code |
+| --- | --- |
+| `macosArm64`, `linuxX64`, `linuxArm64`, `mingwX64` | Native KLIB with static C libraries |
+| `iosArm64`, `iosSimulatorArm64`, `iosX64` | Device and simulator KLIBs |
+| `tvosArm64`, `tvosSimulatorArm64` | Device and simulator KLIBs |
+| `watchosArm64`, `watchosDeviceArm64`, `watchosSimulatorArm64` | Device and simulator KLIBs |
+| `jvm` | JDK 17+, JNI on macOS 14+ ARM64, glibc Linux x64 and ARM64, Windows x64 |
+| `android` | API 26+, AAR with JNI for arm64-v8a, armeabi-v7a, x86 and x86_64 |
+
+The JVM loader extracts the library to a temporary directory that must permit
+execution. On recent JDKs enable native access for the classpath with
+`--enable-native-access=ALL-UNNAMED`. Android loads the packaged library
+through the system loader. JS and Wasm targets are outside this matrix.
+Linking is a build check. Validate the runtime on your specific device or OS
+before relying on it, especially Windows, tvOS and watchOS.
+
+To try the local revision, point the consumer's filtered repository at
+`build/maven` and add the dependency to your common source set.
 
 ```kotlin
 commonMain.dependencies {
-    implementation("it.skrape:quickjs-ng-kt:0.18.0-1-SNAPSHOT")
+    implementation("it.skrape:quickjs-ng-kt:0.18.0-2-SNAPSHOT")
 }
 ```
 
@@ -28,10 +61,8 @@ fun example(): String = openQuickJs().use { js ->
 }
 ```
 
-Use only the three supported Native targets. Consumers obtain a KLIB with
-a statically linked C engine via Gradle metadata. A JVM application can instead
-launch its own isolated native worker. There is no JNI, Android, JS or iOS target.
-A realm must stay on the creating thread. Close it even on failure. This API
+A realm must stay on the creating thread. Close it even on failure.
+After an evaluation error, open a fresh realm. This API
 converts the immediate completion value to a string. It has no module resolver,
 promise pump or host bindings. It is no security boundary for untrusted scripts.
 The browser's existing sandbox, module callbacks, action budgets and DOM stay in
@@ -51,7 +82,7 @@ The supplemental `notices@txt` classifier is also published for KLIB consumers.
 
 On the same Mac, install the browser build prerequisites (including Node and
 npm). Use a local skrape.it Git checkout that contains the
-[reviewed browser revision](https://github.com/skrapeit/skrape.it/commit/11c5795c84d4ec9343434d09c567104fe46eb61b).
+[reviewed browser revision](https://github.com/skrapeit/skrape.it/commit/5ce2a4940aae9c1b2c0ddd6e1a3522ab564df680).
 
 ```sh
 bash verify-browser.sh ../skrape.it
@@ -61,7 +92,9 @@ This first tests the wrapper and publishes it to a local staging repository.
 It then exports the pinned browser revision into a new directory under `build/`.
 The browser's own Gradle build resolves the three ZIPs from staging through
 `ORG_GRADLE_PROJECT_quickJsRepository`. It checks their SHA-256 digests against
-the committed pins before extracting the native code. No patch is applied.
+the committed pins before extracting the native code. Only the dependency
+version in that temporary export changes. The original source checkout and
+its committed archive digests are untouched.
 
 The check rebuilds the embedded scripts and all three workers, runs the host
 worker and DOM JVM tests, then checks the bundle and its license notices.
@@ -86,7 +119,8 @@ The wrapper uses the [MIT license](LICENSE). Keep the upstream and Unicode
 notices when redistributing the native code. This repository stays private.
 Snapshots are public, including source artifacts. They expire and may change.
 
-The manual `snapshot.yml` workflow publishes from `main` only. It tests a
+Dispatch the manual `snapshot.yml` workflow only when ready to publish all
+variants publicly from `main`. Pushing a commit never publishes a snapshot. It tests a
 local Maven consumer before uploading to the Sonatype snapshot repository.
 The workflow records the three SDK digests before upload. After the anonymous
 consumer has passed, use those pins for the public worker dependency.

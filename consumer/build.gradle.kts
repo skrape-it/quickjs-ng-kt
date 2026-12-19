@@ -1,9 +1,14 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.DEBUG
 
-plugins { kotlin("multiplatform") version "2.5.0" }
+plugins {
+    kotlin("multiplatform") version "2.5.0"
+    id("com.android.kotlin.multiplatform.library") version "9.5.3"
+}
 
 val pin = Properties().apply { file("../upstream.properties").inputStream().use(::load) }
-val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-1-SNAPSHOT"
+val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-${pin.getProperty("revision")}-SNAPSHOT"
 
 repositories {
     exclusiveContent {
@@ -20,14 +25,48 @@ repositories {
         filter { includeGroup("it.skrape") }
     }
     mavenCentral()
+    google()
 }
 
+val linkConsumers by tasks.registering
+
 kotlin {
-    for (platform in listOf(macosArm64(), linuxArm64(), linuxX64())) {
-        platform.binaries.executable()
+    android {
+        namespace = "it.skrape.quickjs.consumer"
+        compileSdk = 37
+        minSdk = 26
+        withDeviceTestBuilder { sourceSetTreeName = "test" }.configure {
+            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        }
+        compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+    }
+    jvmToolchain(17)
+    val desktop = jvm { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
+    val main = desktop.compilations.getByName("main")
+    tasks.register<JavaExec>("runJvmConsumer") {
+        classpath(main.output.allOutputs, main.runtimeDependencyFiles)
+        mainClass.set("MainKt")
+        jvmArgs("--enable-native-access=ALL-UNNAMED", "-Xcheck:jni")
+    }
+    for (platform in listOf(
+        macosArm64(), linuxX64(), linuxArm64(), mingwX64(),
+        iosArm64(), iosSimulatorArm64(), iosX64(),
+        tvosArm64(), tvosSimulatorArm64(),
+        watchosArm64(), watchosDeviceArm64(), watchosSimulatorArm64(),
+    )) {
+        platform.binaries.executable(listOf(DEBUG)) {
+            val link = linkTaskProvider
+            linkConsumers.configure { dependsOn(link) }
+        }
     }
     sourceSets {
         commonMain.dependencies { implementation(coordinate) }
+        named("androidDeviceTest") {
+            dependencies {
+                implementation("androidx.test.ext:junit:1.3.0")
+                implementation("androidx.test:runner:1.7.0")
+            }
+        }
     }
 }
 

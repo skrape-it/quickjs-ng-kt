@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 typedef struct QktRealm QktRealm;
+uintptr_t qkt_thread(void);
 const char *qkt_version(void);
 QktRealm *qkt_open(void);
 void qkt_close(QktRealm *realm);

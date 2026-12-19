@@ -1,0 +1,1 @@
+-keep class it.skrape.quickjs.Jni { native <methods>; }
