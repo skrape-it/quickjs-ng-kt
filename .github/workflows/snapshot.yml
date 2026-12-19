@@ -24,9 +24,7 @@ jobs:
       - name: Test the local publications and toolchain
         run: bash verify.sh
       - name: Record trusted SDK hashes for the browser
-        run: |
-          python3 verification/worker-patch.py > build/worker.patch
-          shasum -a 256 build/distributions/*-SNAPSHOT-*.zip | tee -a "$GITHUB_STEP_SUMMARY"
+        run: shasum -a 256 build/distributions/*-SNAPSHOT-*.zip | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish the tested snapshot
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.ORG_GRADLE_PROJECT_SONATYPEUSERNAME }}

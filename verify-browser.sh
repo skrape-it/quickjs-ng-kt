@@ -3,15 +3,13 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
 source_dir=${1:?Pass a local skrape.it Git checkout containing the pinned revision}
-revision=b97a8a7d0be155568b63216d8e57a5a499ac2d71
+revision=11c5795c84d4ec9343434d09c567104fe46eb61b
 git -C "$source_dir" cat-file -e "$revision^{commit}"
 bash "$root/verify.sh"
 export ORG_GRADLE_PROJECT_quickJsRepository="$root/build/maven"
 work=$(mktemp -d "$root/build/browser.XXXXXXXX")
 git -C "$source_dir" archive "$revision" | tar -xf - -C "$work"
 cd "$work"
-python3 "$root/verification/worker-patch.py" > "$root/build/worker.patch"
-patch -p1 -F 0 < "$root/build/worker.patch"
 bash browser/dom/worker/build.sh
 ./gradlew :browser:dom:verifyWorkers :browser:dom:jvmTest -PdomTests=true --rerun
 worker=browser/dom/worker/build
