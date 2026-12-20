@@ -25,7 +25,6 @@ filter_rule = "mavenContent { snapshotsOnly() }"
 if source.count(old) != 1 or source.count(filter_rule) != 1:
     raise SystemExit("Review the pinned browser dependency")
 coordinate = f"it.skrape:quickjs-ng-kt:{pin['version']}-{pin['revision']}-rc.1"
-Path("candidate-version").write_text(coordinate.split(":")[-1])
 build.write_text(source.replace(old, coordinate).replace(filter_rule, "mavenContent { releasesOnly() }"))
 PYTHON
 bash browser/dom/worker/build.sh
@@ -35,5 +34,4 @@ test ! -e "$worker/ng"
 notices="$worker/bundle/it/skrape/dom/NATIVE-NOTICES.txt"
 grep -q 'UNICODE LICENSE V3' "$notices"
 grep -q 'Kotlin/Native · LICENSE.txt' "$notices"
-python3 "$root/verify-candidate.py" "$root/build/candidate" "$(cat candidate-version)"
 echo "Verified browser worker and JVM consumer in $work"

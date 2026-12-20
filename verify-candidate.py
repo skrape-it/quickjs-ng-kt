@@ -1,35 +1,68 @@
-"""Report the exact local publication size. Freeze the reviewed SDK bytes per candidate."""
+"""Audit one local candidate before compiling or executing any of its SDKs."""
 import hashlib
+import json
 from pathlib import Path
 import sys
+
+MODULE = "quickjs-ng-kt"
+SIDECARS = {".md5", ".sha1", ".sha256", ".sha512"}
 
 
 def audit(repository: Path, version: str) -> None:
     root = repository / "it/skrape"
-    modules = [p for p in root.glob("quickjs-ng-kt*") if (p / version).is_dir()]
-    if len(modules) != 15:
+    if not version or version in {".", ".."} or Path(version).name != version or version.endswith("-SNAPSHOT"):
+        raise ValueError("Expected a candidate version")
+    modules = {m.name for m in root.glob(MODULE + "*") if (m / version).is_dir()}
+    if len(modules) != 15 or MODULE not in modules:
         raise ValueError(f"Expected 15 publications, found {len(modules)}")
-    files = sorted(path for module in modules for path in (module / version).iterdir())
-    artifacts = [file for file in files if file.suffix not in {".md5", ".sha1", ".sha256", ".sha512"}]
-    pins = []
+
+    expected = set()
+    for module in modules:
+        base = root / module / version
+        prefix = f"{module}-{version}"
+        expected.update(base / (prefix + suffix) for suffix in (".pom", ".module", "-notices.txt", "-sources.jar"))
+        metadata = json.loads((base / f"{prefix}.module").read_text())
+        component = metadata["component"]
+        if (component["group"], component["module"], component["version"]) != ("it.skrape", MODULE, version):
+            raise ValueError(f"Unexpected component for {module}")
+        if module == MODULE:
+            targets = [v["available-at"] for v in metadata["variants"] if "available-at" in v]
+            if {t["module"] for t in targets} != modules - {MODULE} or any(
+                (t["group"], t["version"]) != ("it.skrape", version) for t in targets
+            ):
+                raise ValueError("Incomplete or inconsistent multiplatform metadata")
+            expected.add(base / (prefix + "-kotlin-tooling-metadata.json"))
+        for variant in metadata["variants"]:
+            for item in variant.get("files", []):
+                name = item["url"]
+                if Path(name).name != name or not name.startswith(prefix):
+                    raise ValueError("Unexpected artifact URL")
+                path = base / name
+                if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
+                    raise ValueError(f"Metadata does not match {name}")
+                expected.add(path)
+
+    pins = Path(__file__).with_name("sdk.sha256").read_text()
+    if len(pins.splitlines()) != 3:
+        raise ValueError("Expected three reviewed SDKs")
+    for line in pins.splitlines():
+        checksum, relative = line.split()
+        artifact = repository / relative
+        if artifact.parent != root / MODULE / version or hashlib.sha256(artifact.read_bytes()).hexdigest() != checksum:
+            raise ValueError(f"Unreviewed browser SDK {relative}")
+        expected.add(artifact)
+    files = {path for module in modules for path in (root / module / version).iterdir()}
+    artifacts = {file for file in files if file.suffix not in SIDECARS}
+    if artifacts != expected:
+        raise ValueError(f"Missing or unexpected artifacts: {sorted(p.name for p in artifacts ^ expected)}")
+    if files != artifacts | {Path(str(p) + s) for p in artifacts for s in SIDECARS}:
+        raise ValueError("Incomplete checksum set")
     for path in artifacts:
         checksum = hashlib.sha256(path.read_bytes()).hexdigest()
         if path.with_name(path.name + ".sha256").read_text().strip() != checksum:
             raise ValueError(f"Bad checksum for {path.name}")
-        if path.suffix == ".zip":
-            pins.append(f"{checksum}  {path.relative_to(repository)}\n")
-    if len(pins) != 3:
-        raise ValueError("Expected three browser SDKs")
-    lock = repository / f"{version}.sha256"
-    try:
-        with lock.open("x") as stream:
-            stream.writelines(pins)
-    except FileExistsError:
-        if lock.read_text() != "".join(pins):
-            raise ValueError("SDK bytes changed for the same candidate version") from None
     for group in (artifacts, files):
         print(len(group), "files,", sum(p.stat().st_size for p in group), "bytes")
-    print("Verified local SDK manifest", lock)
 
 
 if __name__ == "__main__":
