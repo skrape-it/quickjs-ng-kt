@@ -39,7 +39,7 @@ with ZipFile(aar_file) as aar:
         assert classes.read("META-INF/quickjs-ng-kt/NOTICES.txt") == Path("build/NOTICES.txt").read_bytes()
     assert b"it.skrape.quickjs.Jni" in aar.read("proguard.txt")
 
-for archive in Path("build/libs").glob("*-SNAPSHOT.*"):
+for archive in Path("build/libs").glob("*"):
     if archive.suffix in {".jar", ".klib"}:
         check_paths(archive)
 for archive in Path("build/distributions").glob("*.zip"):

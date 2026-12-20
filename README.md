@@ -83,19 +83,30 @@ The supplemental `notices@txt` classifier is also published for KLIB consumers.
 
 On the same Mac, install the browser build prerequisites (including Node and
 npm). Use a local skrape.it Git checkout that contains the
-[reviewed browser revision](https://github.com/skrapeit/skrape.it/commit/5ce2a4940aae9c1b2c0ddd6e1a3522ab564df680).
+[reviewed browser revision](https://github.com/skrapeit/skrape.it/commit/130189a802936a383c926a27ab07d82afac5a155).
 
 ```sh
 bash verify-browser.sh ../skrape.it
 ```
 
-This first tests the wrapper and publishes it to a local staging repository.
+This first tests the wrapper and stages the release candidate
+`it.skrape:quickjs-ng-kt:0.18.0-2-rc.1` under `build/candidate`. The independent
+consumer resolves only releases from this local repository. Both builds reject
+combining `-PlocalCandidate=true` with `-PcentralSnapshot=true`.
 It then exports the pinned browser revision into a new directory under `build/`.
 The browser's own Gradle build resolves the three ZIPs from staging through
 `ORG_GRADLE_PROJECT_quickJsRepository`. It checks their SHA-256 digests against
 the committed pins before extracting the native code. Only the dependency
-version in that temporary export changes. The original source checkout and
-its committed archive digests are untouched.
+version and the snapshot filter in that temporary export change. The
+original source checkout and its committed archive digests are untouched.
+
+The rehearsal checks SHA-256 sidecars for all 15 publications. It saves the
+three SDK hashes to `build/candidate/0.18.0-2-rc.1.sha256`. Keep that manifest
+across runs to detect changes under an existing version. The first local
+rehearsal produced 100 payloads (14,596,209 bytes) and 500 files including
+checksums (14,622,609 bytes). These counts exclude repository-level metadata
+and signatures. Check the actual Central quota before an upload. This
+rehearsal leaves the public snapshot and the browser dependency in place.
 
 The check rebuilds the embedded scripts and all three workers, runs the host
 worker and DOM JVM tests, then checks the bundle and its license notices.

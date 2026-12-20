@@ -7,19 +7,23 @@ plugins {
     id("com.android.kotlin.multiplatform.library") version "9.5.3"
 }
 
+val localCandidate = providers.gradleProperty("localCandidate").orNull == "true"
+val centralSnapshot = providers.gradleProperty("centralSnapshot").orNull == "true"
+require(!localCandidate || !centralSnapshot) { "A release rehearsal must stay local" }
+val suffix = if (localCandidate) "rc.1" else "SNAPSHOT"
 val pin = Properties().apply { file("../upstream.properties").inputStream().use(::load) }
-val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-${pin.getProperty("revision")}-SNAPSHOT"
+val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-${pin.getProperty("revision")}-$suffix"
 
 repositories {
     exclusiveContent {
         forRepository {
             maven {
-                url = if (providers.gradleProperty("centralSnapshot").orNull == "true") {
+                url = if (centralSnapshot) {
                     uri("https://central.sonatype.com/repository/maven-snapshots/")
                 } else {
-                    file("../build/maven").toURI()
+                    file(if (localCandidate) "../build/candidate" else "../build/maven").toURI()
                 }
-                mavenContent { snapshotsOnly() }
+                mavenContent { if (localCandidate) releasesOnly() else snapshotsOnly() }
             }
         }
         filter { includeGroup("it.skrape") }

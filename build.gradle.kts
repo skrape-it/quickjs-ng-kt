@@ -12,10 +12,14 @@ repositories {
     google()
 }
 
+val localCandidate = providers.gradleProperty("localCandidate").orNull == "true"
+val centralSnapshot = providers.gradleProperty("centralSnapshot").orNull == "true"
+require(!localCandidate || !centralSnapshot) { "A release rehearsal must stay local" }
+val suffix = if (localCandidate) "rc.1" else "SNAPSHOT"
 val pin = Properties().apply { file("upstream.properties").inputStream().use(::load) }
 val upstream = pin.getProperty("version")
 group = "it.skrape"
-version = "$upstream-${pin.getProperty("revision")}-SNAPSHOT"
+version = "$upstream-${pin.getProperty("revision")}-$suffix"
 
 val sdk = layout.buildDirectory.dir("sdk")
 // Keep __FILE__ in the C binaries independent of the publishing machine.
@@ -120,7 +124,7 @@ kotlin {
 
 publishing {
     repositories {
-        if (providers.gradleProperty("centralSnapshot").orNull == "true") {
+        if (centralSnapshot) {
             maven {
                 name = "mavenCentral"
                 url = uri("https://central.sonatype.com/repository/maven-snapshots/")
@@ -129,7 +133,7 @@ publishing {
         }
         maven {
             name = "staging"
-            url = layout.buildDirectory.dir("maven").get().asFile.toURI()
+            url = layout.buildDirectory.dir(if (localCandidate) "candidate" else "maven").get().asFile.toURI()
         }
     }
     publications.withType<MavenPublication>().configureEach {
