@@ -21,6 +21,8 @@ def audit(repository: Path, version: str) -> None:
         base = root / module / version
         prefix = f"{module}-{version}"
         expected.update(base / (prefix + suffix) for suffix in (".pom", ".module", "-notices.txt", "-sources.jar"))
+        if not version.endswith("-rc.1") and module in {MODULE, MODULE + "-jvm"}:
+            expected.add(base / (prefix + "-javadoc.jar"))
         metadata = json.loads((base / f"{prefix}.module").read_text())
         component = metadata["component"]
         if (component["group"], component["module"], component["version"]) != ("it.skrape", MODULE, version):
@@ -47,6 +49,9 @@ def audit(repository: Path, version: str) -> None:
         raise ValueError("Expected three reviewed SDKs")
     for line in pins.splitlines():
         checksum, relative = line.split()
+        pinned = Path(relative).parent.name
+        if version == pinned.removesuffix("-rc.1"):
+            relative = relative.replace(pinned, version)
         artifact = repository / relative
         if artifact.parent != root / MODULE / version or hashlib.sha256(artifact.read_bytes()).hexdigest() != checksum:
             raise ValueError(f"Unreviewed browser SDK {relative}")
@@ -58,9 +63,11 @@ def audit(repository: Path, version: str) -> None:
     if files != artifacts | {Path(str(p) + s) for p in artifacts for s in SIDECARS}:
         raise ValueError("Incomplete checksum set")
     for path in artifacts:
-        checksum = hashlib.sha256(path.read_bytes()).hexdigest()
-        if path.with_name(path.name + ".sha256").read_text().strip() != checksum:
-            raise ValueError(f"Bad checksum for {path.name}")
+        payload = path.read_bytes()
+        for suffix in SIDECARS:
+            checksum = hashlib.new(suffix[1:], payload).hexdigest()
+            if path.with_name(path.name + suffix).read_text().strip() != checksum:
+                raise ValueError(f"Bad {suffix} checksum for {path.name}")
     for group in (artifacts, files):
         print(len(group), "files,", sum(p.stat().st_size for p in group), "bytes")
 

@@ -10,7 +10,7 @@ uses the SDKs to run page scripts and supplies the DOM, browser APIs and isolati
 | Wrapper | Available from | Variants |
 | --- | --- | --- |
 | `0.18.0-1-SNAPSHOT` | Sonatype snapshots | macOS ARM64, Linux ARM64 and x64, with matching SDKs used in [PR #357](https://github.com/skrapeit/skrape.it/pull/357) |
-| `0.18.0-2-SNAPSHOT` | Local staging only | Twelve Kotlin/Native targets, JVM and Android, plus the same three browser SDKs |
+| `0.18.0-2-SNAPSHOT`, `0.18.0-2-rc.1`, `0.18.0-2` | Local staging only | Twelve Kotlin/Native targets, JVM and Android, plus the same three browser SDKs |
 
 ## Reproduce the local Maven test
 
@@ -130,6 +130,39 @@ headers and Unicode data, verify the archive, then rebuild the library, SDKs,
 compiler, all browser bytecode and workers from that revision. Run consumer and
 browser tests before adopting a new engine. The wrapper suffix versions our API
 independently of the upstream tag.
+
+### Rehearse a stable release locally
+
+Run `ORG_GRADLE_PROJECT_localRelease=true bash verify.sh` to stage
+`it.skrape:quickjs-ng-kt:0.18.0-2` in `build/stable`. This checks the same
+SDK pins as the candidate, tests the consumer and leaves the staging tree
+unsigned. The two JAR publications also include [API documentation](API.md).
+Candidate, stable and remote snapshot modes are mutually exclusive.
+To include the pinned domBrowser build, run
+`ORG_GRADLE_PROJECT_localRelease=true bash verify-browser.sh ../skrape.it`
+instead.
+
+To produce an offline [Central bundle](https://central.sonatype.org/publish/publish-portal-upload/),
+supply an ASCII-armored private key and its passphrase through the environment
+variables `ORG_GRADLE_PROJECT_signingInMemoryKey` and
+`ORG_GRADLE_PROJECT_signingInMemoryKeyPassword`. Set
+`ORG_GRADLE_PROJECT_signingInMemoryKeyId` when selecting a signing subkey.
+
+```sh
+./gradlew --offline --no-daemon -PlocalRelease=true centralBundle
+```
+
+This audits the staged artifacts again, signs a copy in `build/signed` and
+writes a ZIP under `build/central`. The rehearsal counted 102 payloads
+(14,597,974 bytes) in 15 publications. The ZIP contains 408 files including
+MD5, SHA-1 and a detached signature for each payload. The staging tree also
+keeps SHA-256 and SHA-512. Repository metadata stays outside the ZIP.
+
+No task uploads a stable release. Before submitting a bundle, check the
+[Central requirements](https://central.sonatype.org/publish/requirements/),
+available quota, public signing key and all signatures. A rehearsal with a
+test key must stay local. After publication, resolve the immutable version
+in a clean consumer and recheck all three SDKs before switching domBrowser.
 
 ## Snapshots
 

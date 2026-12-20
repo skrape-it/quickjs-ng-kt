@@ -5,6 +5,7 @@ plugins {
     kotlin("multiplatform") version "2.5.0"
     id("com.android.kotlin.multiplatform.library") version "9.5.3"
     `maven-publish`
+    signing
 }
 
 repositories {
@@ -13,13 +14,25 @@ repositories {
 }
 
 val localCandidate = providers.gradleProperty("localCandidate").orNull == "true"
+val localRelease = providers.gradleProperty("localRelease").orNull == "true"
 val centralSnapshot = providers.gradleProperty("centralSnapshot").orNull == "true"
-require(!localCandidate || !centralSnapshot) { "A release rehearsal must stay local" }
-val suffix = if (localCandidate) "rc.1" else "SNAPSHOT"
+require(listOf(localCandidate, localRelease, centralSnapshot).count { it } <= 1) {
+    "Choose a single publication mode. Release rehearsals must stay local."
+}
+val suffix = when {
+    localRelease -> ""
+    localCandidate -> "-rc.1"
+    else -> "-SNAPSHOT"
+}
+val repositoryName = when {
+    localRelease -> "stable"
+    localCandidate -> "candidate"
+    else -> "maven"
+}
 val pin = Properties().apply { file("upstream.properties").inputStream().use(::load) }
 val upstream = pin.getProperty("version")
 group = "it.skrape"
-version = "$upstream-${pin.getProperty("revision")}-$suffix"
+version = "$upstream-${pin.getProperty("revision")}$suffix"
 
 val sdk = layout.buildDirectory.dir("sdk")
 // Keep __FILE__ in the C binaries independent of the publishing machine.
@@ -122,6 +135,11 @@ kotlin {
     }
 }
 
+val apiDocs = tasks.register<Jar>("apiDocs") {
+    archiveClassifier.set("javadoc")
+    from("API.md", "LICENSE")
+}
+
 publishing {
     repositories {
         if (centralSnapshot) {
@@ -133,10 +151,11 @@ publishing {
         }
         maven {
             name = "staging"
-            url = layout.buildDirectory.dir(if (localCandidate) "candidate" else "maven").get().asFile.toURI()
+            url = layout.buildDirectory.dir(repositoryName).get().asFile.toURI()
         }
     }
     publications.withType<MavenPublication>().configureEach {
+        if (localRelease && name in setOf("kotlinMultiplatform", "jvm")) artifact(apiDocs)
         pom {
             name.set("QuickJS-NG for Kotlin Multiplatform")
             description.set("Kotlin Multiplatform bindings and matching native SDKs for QuickJS-NG $upstream")
@@ -178,4 +197,39 @@ for (target in listOf("macosArm64", "linuxX64", "linuxArm64")) {
         archiveClassifier.set(target)
     }
     publishing.publications.named<MavenPublication>("kotlinMultiplatform") { artifact(bundle) }
+}
+
+// Sign a copy of the exact consumer-tested files. This task has no remote repository.
+if (localRelease) {
+    val stable = layout.buildDirectory.dir("stable")
+    val audit = tasks.register<Exec>("auditRelease") {
+        commandLine("python3", "-B", "verify-candidate.py", stable.get().asFile, project.version)
+    }
+    val signed = tasks.register<Sync>("signRelease") {
+        dependsOn(audit)
+        from(stable) {
+            include("it/skrape/quickjs-ng-kt*/${project.version}/*")
+            exclude("**/*.sha256", "**/*.sha512")
+        }
+        into(layout.buildDirectory.dir("signed"))
+        outputs.upToDateWhen { false }
+        val signer = signing
+        val key = providers.environmentVariable("ORG_GRADLE_PROJECT_signingInMemoryKey")
+        val keyId = providers.environmentVariable("ORG_GRADLE_PROJECT_signingInMemoryKeyId")
+        val password = providers.environmentVariable("ORG_GRADLE_PROJECT_signingInMemoryKeyPassword")
+        doLast {
+            signer.useInMemoryPgpKeys(keyId.orNull, key.get(), password.get())
+            val checksums = setOf("md5", "sha1")
+            val payloads = destinationDir.walkTopDown().filter { it.isFile && it.extension !in checksums }.toList()
+            signer.sign(*payloads.toTypedArray())
+            check(payloads.isNotEmpty() && payloads.all { it.resolveSibling("${it.name}.asc").isFile }) {
+                "Missing release signatures"
+            }
+        }
+    }
+    tasks.register<Zip>("centralBundle") {
+        from(signed)
+        archiveClassifier.set("central")
+        destinationDirectory.set(layout.buildDirectory.dir("central"))
+    }
 }

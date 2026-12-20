@@ -8,22 +8,32 @@ plugins {
 }
 
 val localCandidate = providers.gradleProperty("localCandidate").orNull == "true"
+val localRelease = providers.gradleProperty("localRelease").orNull == "true"
 val centralSnapshot = providers.gradleProperty("centralSnapshot").orNull == "true"
-require(!localCandidate || !centralSnapshot) { "A release rehearsal must stay local" }
-val suffix = if (localCandidate) "rc.1" else "SNAPSHOT"
+require(listOf(localCandidate, localRelease, centralSnapshot).count { it } <= 1) {
+    "Choose a single publication mode. Release rehearsals must stay local."
+}
+val suffix = when {
+    localRelease -> ""
+    localCandidate -> "-rc.1"
+    else -> "-SNAPSHOT"
+}
 val pin = Properties().apply { file("../upstream.properties").inputStream().use(::load) }
-val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-${pin.getProperty("revision")}-$suffix"
+val coordinate = "it.skrape:quickjs-ng-kt:${pin.getProperty("version")}-${pin.getProperty("revision")}$suffix"
 
 repositories {
     exclusiveContent {
         forRepository {
             maven {
-                url = if (centralSnapshot) {
-                    uri("https://central.sonatype.com/repository/maven-snapshots/")
-                } else {
-                    file(if (localCandidate) "../build/candidate" else "../build/maven").toURI()
+                url = when {
+                    centralSnapshot -> uri("https://central.sonatype.com/repository/maven-snapshots/")
+                    localRelease -> file("../build/stable").toURI()
+                    localCandidate -> file("../build/candidate").toURI()
+                    else -> file("../build/maven").toURI()
                 }
-                mavenContent { if (localCandidate) releasesOnly() else snapshotsOnly() }
+                mavenContent {
+                    if (localRelease || localCandidate) releasesOnly() else snapshotsOnly()
+                }
             }
         }
         filter { includeGroup("it.skrape") }

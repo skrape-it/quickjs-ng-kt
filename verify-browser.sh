@@ -5,15 +5,22 @@ root=$(cd "$(dirname "$0")" && pwd)
 source_dir=${1:?Pass a local skrape.it Git checkout containing the pinned revision}
 revision=130189a802936a383c926a27ab07d82afac5a155
 git -C "$source_dir" cat-file -e "$revision^{commit}"
-export ORG_GRADLE_PROJECT_localCandidate=true
+if [[ "${ORG_GRADLE_PROJECT_localRelease:-}" == true ]]; then
+    staging=stable
+    qualifier=
+else
+    export ORG_GRADLE_PROJECT_localCandidate=true
+    staging=candidate
+    qualifier=-rc.1
+fi
 bash "$root/verify.sh"
-unset ORG_GRADLE_PROJECT_localCandidate
-export ORG_GRADLE_PROJECT_quickJsRepository="$root/build/candidate"
+unset ORG_GRADLE_PROJECT_localCandidate ORG_GRADLE_PROJECT_localRelease
+export ORG_GRADLE_PROJECT_quickJsRepository="$root/build/$staging"
 work=$(mktemp -d "$root/build/browser.XXXXXXXX")
 git -C "$source_dir" archive "$revision" | tar -xf - -C "$work"
 cd "$work"
 # Only redirect the disposable checkout to the local wrapper revision. Leave every SDK digest intact.
-python3 - "$root/upstream.properties" <<'PYTHON'
+python3 - "$root/upstream.properties" "$qualifier" <<'PYTHON'
 from pathlib import Path
 import sys
 
@@ -24,7 +31,7 @@ old = "it.skrape:quickjs-ng-kt:0.18.0-1-SNAPSHOT"
 filter_rule = "mavenContent { snapshotsOnly() }"
 if source.count(old) != 1 or source.count(filter_rule) != 1:
     raise SystemExit("Review the pinned browser dependency")
-coordinate = f"it.skrape:quickjs-ng-kt:{pin['version']}-{pin['revision']}-rc.1"
+coordinate = f"it.skrape:quickjs-ng-kt:{pin['version']}-{pin['revision']}{sys.argv[2]}"
 build.write_text(source.replace(old, coordinate).replace(filter_rule, "mavenContent { releasesOnly() }"))
 PYTHON
 bash browser/dom/worker/build.sh

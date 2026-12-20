@@ -17,10 +17,14 @@ for target in linux_x64 linux_arm64 mingw_x64 macos_arm64; do
     fi
 done
 ./gradlew jvmTest macosArm64Test publishAllPublicationsToStagingRepository
-if [[ "${ORG_GRADLE_PROJECT_localCandidate:-}" == true ]]; then
+if [[ "${ORG_GRADLE_PROJECT_localCandidate:-}" == true || "${ORG_GRADLE_PROJECT_localRelease:-}" == true ]]; then
     version=$(sed -n 's/^version=//p' upstream.properties)
     revision=$(sed -n 's/^revision=//p' upstream.properties)
-    python3 -B verify-candidate.py build/candidate "$version-$revision-rc.1"
+    if [[ "${ORG_GRADLE_PROJECT_localRelease:-}" == true ]]; then
+        python3 -B verify-candidate.py build/stable "$version-$revision"
+    else
+        python3 -B verify-candidate.py build/candidate "$version-$revision-rc.1"
+    fi
 fi
 # Reject local checkout paths in the JVM, Android and native artifacts.
 python3 - <<'CHECK_PATHS'
