@@ -1,6 +1,8 @@
-name: Prepare QuickJS-NG release
-run-name: ${{ inputs.operation }} quickjs-ng-kt ${{ inputs.version }} at ${{ github.sha }}
+name: Release QuickJS-NG
+run-name: ${{ inputs.operation || 'publish' }} quickjs-ng-kt ${{ inputs.version || github.ref_name }} at ${{ github.sha }}
 on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+-[0-9]+']
   workflow_dispatch:
     inputs:
       operation:
@@ -27,11 +29,15 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'skrape-it/quickjs-ng-kt' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'skrape-it/quickjs-ng-kt' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'push' && github.event.created && !github.event.deleted && !github.event.forced))
     runs-on: macos-26
     timeout-minutes: 55
     env:
-      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+      DEPLOY: ${{ github.event_name == 'push' || inputs.operation == 'validate' }}
       REVIEWED_SHA: ${{ inputs.commit }}
     steps:
       - uses: actions/checkout@v7
@@ -42,16 +48,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/check-release.sh
       - uses: ./.github/actions/toolchain
-      - name: Verify the anonymous consumer and SDKs after publication
-        if: inputs.operation == 'verify-public'
-        run: bash verify-consumer.sh -PcentralRelease=true --refresh-dependencies
       - name: Build, audit and test the staged release
         if: inputs.operation != 'verify-public'
         env:
           ORG_GRADLE_PROJECT_localRelease: "true"
         run: bash verify.sh
+      - name: Confirm the release identity before signing
+        if: env.DEPLOY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-release.sh
       - name: Sign the tested artifacts offline
-        if: inputs.operation == 'validate'
+        if: env.DEPLOY == 'true'
         env:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGKEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGKEYID }}
@@ -63,17 +71,24 @@ jobs:
             unset ORG_GRADLE_PROJECT_signingInMemoryKeyId
           fi
           ./gradlew --offline --no-daemon -PlocalRelease=true centralBundle
-      - name: Verify the bundle signatures and confirm the commit
-        if: inputs.operation == 'validate'
+      - name: Verify the bundle signatures
+        if: env.DEPLOY == 'true'
+        env:
+          SIGNER: ${{ vars.SIGNING_KEY_FINGERPRINT }}
+        run: bash .github/scripts/verify-signatures.sh
+      - name: Stage manual runs or publish a new release tag
+        if: env.DEPLOY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNER: ${{ vars.SIGNING_KEY_FINGERPRINT }}
-        run: |
-          bash .github/scripts/verify-signatures.sh
-          bash .github/scripts/check-release.sh
-      - name: Upload for validation only
-        if: inputs.operation == 'validate'
-        env:
           CENTRAL_USERNAME: ${{ secrets.ORG_GRADLE_PROJECT_SONATYPEUSERNAME }}
           CENTRAL_PASSWORD: ${{ secrets.ORG_GRADLE_PROJECT_SONATYPEPASSWORD }}
-        run: bash .github/scripts/validate-central.sh
+        run: bash .github/scripts/deploy-central.sh
+      - name: Verify the anonymous consumer and SDKs after publication
+        if: github.event_name == 'push' || inputs.operation == 'verify-public'
+        run: |
+          for delay in 0 15 45 90 180; do
+            sleep "$delay"
+            if bash verify-consumer.sh -PcentralRelease=true --refresh-dependencies; then exit 0; fi
+          done
+          echo "Check Central propagation, then use verify-public. Do not retry the upload." >&2
+          exit 1
