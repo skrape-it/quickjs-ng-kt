@@ -45,6 +45,23 @@ val prepareSource = tasks.register<Exec>("prepareSource") {
     commandLine("bash", "native/source.sh", upstream, pin.getProperty("sha256"))
 }
 
+val buildWeb = tasks.register<Exec>("buildWeb") {
+    dependsOn(prepareSource)
+    inputs.dir(engineSource)
+    inputs.files("native/web.sh", "native/quickjs_kt.c", "native/quickjs_kt.h")
+    outputs.dir(layout.buildDirectory.dir("web/generated"))
+    commandLine("bash", "native/web.sh", engineSource)
+}
+
+val webNotices = tasks.register("webNotices") {
+    val bundled = layout.buildDirectory.file("web/NOTICES.txt")
+    val wasi = file("native/web-NOTICES.txt")
+    dependsOn(prepareSource)
+    inputs.files(notices, wasi)
+    outputs.file(bundled)
+    doLast { bundled.get().asFile.writeText(notices.get().asFile.readText() + "\n" + wasi.readText()) }
+}
+
 val prepareNative = tasks.register<Exec>("prepareNative") {
     dependsOn(prepareSource)
     inputs.dir(engineSource)
@@ -96,6 +113,10 @@ kotlin {
         optimization.consumerKeepRules.file("native/consumer-rules.pro")
         compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
     }
+    for (web in listOf(js(), wasmJs())) {
+        web.nodejs()
+        web.compilerOptions.freeCompilerArgs.add("-Xklib-relative-path-base=$projectDir")
+    }
     jvmToolchain(17)
     jvm { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
     for (platform in listOf(
@@ -123,6 +144,7 @@ kotlin {
         }
     }
     sourceSets {
+        webMain { kotlin.srcDir(buildWeb) }
         jvmMain {
             kotlin.srcDir("src/jniMain/kotlin")
             resources.srcDir(buildJni)
@@ -179,8 +201,9 @@ publishing {
                 developerConnection.set("scm:git:ssh://git@github.com/skrape-it/quickjs-ng-kt.git")
             }
         }
-        artifact(notices) {
-            builtBy(prepareSource)
+        val web = name in setOf("js", "wasmJs")
+        artifact(if (web) layout.buildDirectory.file("web/NOTICES.txt") else notices) {
+            builtBy(if (web) webNotices else prepareSource)
             classifier = "notices"
             extension = "txt"
         }

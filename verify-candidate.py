@@ -13,8 +13,9 @@ def audit(repository: Path, version: str) -> None:
     if not version or version in {".", ".."} or Path(version).name != version or version.endswith("-SNAPSHOT"):
         raise ValueError("Expected a candidate version")
     modules = {m.name for m in root.glob(MODULE + "*") if (m / version).is_dir()}
-    if len(modules) != 15 or MODULE not in modules:
-        raise ValueError(f"Expected 15 publications, found {len(modules)}")
+    web = {f"{MODULE}-js", f"{MODULE}-wasm-js"}
+    if len(modules) != 17 or not modules.issuperset(web | {MODULE}):
+        raise ValueError(f"Expected 17 publications including both web modules, found {sorted(modules)}")
 
     expected = set()
     for module in modules:
@@ -23,6 +24,10 @@ def audit(repository: Path, version: str) -> None:
         expected.update(base / (prefix + suffix) for suffix in (".pom", ".module", "-notices.txt", "-sources.jar"))
         if not version.endswith("-rc.1"):
             expected.add(base / (prefix + "-javadoc.jar"))
+        if module in web:
+            bundled = (base / f"{prefix}-notices.txt").read_bytes()
+            if not bundled.endswith(Path(__file__).with_name("native").joinpath("web-NOTICES.txt").read_bytes()):
+                raise ValueError(f"Missing WebAssembly notices for {module}")
         metadata = json.loads((base / f"{prefix}.module").read_text())
         component = metadata["component"]
         if (component["group"], component["module"], component["version"]) != ("it.skrape", MODULE, version):

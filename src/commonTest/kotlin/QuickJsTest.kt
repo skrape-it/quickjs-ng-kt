@@ -15,6 +15,16 @@ class QuickJsTest {
     }
 
     @Test
+    fun executesInQuickJsWithoutExposingTheHost() {
+        openQuickJs().use { js ->
+            val globals = js.evaluate("[typeof process, typeof window, typeof require].join()")
+            assertEquals("undefined,undefined,undefined", globals)
+            assertEquals("\uFEFF42", js.evaluate("'\\uFEFF42'"))
+            assertEquals("true", js.evaluate("Date.now() > 0 && Math.random() < 1"))
+        }
+    }
+
+    @Test
     fun reportsErrorsAndClosesIdempotently() {
         val js = openQuickJs()
         js.use {
@@ -27,9 +37,10 @@ class QuickJsTest {
     }
 
     @Test
-    fun rejectsOversizeInputsBeforeCallingTheEngine() {
+    fun rejectsInvalidInputsWithoutInvalidatingTheRealm() {
         openQuickJs().use { js ->
             assertFailsWith<IllegalArgumentException> { js.evaluate("x".repeat(1_048_577)) }
+            assertFails { js.evaluate("\uD800") }
             assertEquals("42", js.evaluate("6 * 7"))
         }
     }

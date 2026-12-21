@@ -8,7 +8,7 @@ import kotlinx.cinterop.*
 public actual val quickJsVersion: String get() = checkNotNull(qkt_version()).toKString()
 public actual fun openQuickJs(): QuickJs = NativeQuickJs()
 
-private class NativeQuickJs : Realm() {
+private class NativeQuickJs : Utf8Realm() {
     private val thread = qkt_thread()
     private val handle = checkNotNull(qkt_open()) { "Could not create QuickJS realm" }
 

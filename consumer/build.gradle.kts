@@ -46,7 +46,7 @@ repositories {
     google()
 }
 
-val linkConsumers by tasks.registering
+val linkConsumers = tasks.register("linkConsumers")
 
 kotlin {
     android {
@@ -57,6 +57,15 @@ kotlin {
             instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         }
         compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+    }
+    js {
+        useEsModules()
+        nodejs()
+        binaries.executable()
+    }
+    wasmJs {
+        nodejs()
+        binaries.executable()
     }
     jvmToolchain(17)
     val desktop = jvm { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }

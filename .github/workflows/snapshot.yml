@@ -38,9 +38,7 @@ jobs:
         run: |
           for delay in 10 30 60 120; do
             sleep "$delay"
-            if ./gradlew -p consumer -PcentralSnapshot=true --refresh-dependencies --rerun-tasks \
-              runJvmConsumer assembleAndroidMain runDebugExecutableMacosArm64 linkConsumers \
-              sdkMacosArm64 sdkLinuxX64 sdkLinuxArm64; then
+            if bash verify-consumer.sh -PcentralSnapshot=true --refresh-dependencies --rerun-tasks; then
               exit 0
             fi
           done

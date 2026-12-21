@@ -3,7 +3,7 @@ package it.skrape.quickjs
 public actual val quickJsVersion: String get() = Jni.version()
 public actual fun openQuickJs(): QuickJs = JvmQuickJs()
 
-private class JvmQuickJs : Realm() {
+private class JvmQuickJs : Utf8Realm() {
     private val owner = Thread.currentThread()
     private val handle = Jni.open().also { check(it != 0L) { "Could not create QuickJS realm" } }
 
