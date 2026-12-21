@@ -17,17 +17,24 @@ for target in linux_x64 linux_arm64 mingw_x64 macos_arm64; do
     fi
 done
 ./gradlew jvmTest macosArm64Test publishAllPublicationsToStagingRepository
-if [[ "${ORG_GRADLE_PROJECT_localCandidate:-}" == true || "${ORG_GRADLE_PROJECT_localRelease:-}" == true ]]; then
-    version=$(sed -n 's/^version=//p' upstream.properties)
-    revision=$(sed -n 's/^revision=//p' upstream.properties)
-    if [[ "${ORG_GRADLE_PROJECT_localRelease:-}" == true ]]; then
-        python3 -B verify-candidate.py build/stable "$version-$revision"
-    else
-        python3 -B verify-candidate.py build/candidate "$version-$revision-rc.1"
-    fi
+version=$(sed -n 's/^version=//p' upstream.properties)
+revision=$(sed -n 's/^revision=//p' upstream.properties)
+repository=build/maven
+release="$version-$revision-SNAPSHOT"
+if [[ "${ORG_GRADLE_PROJECT_localRelease:-}" == true ]]; then
+    repository=build/stable
+    release="$version-$revision"
+elif [[ "${ORG_GRADLE_PROJECT_localCandidate:-}" == true ]]; then
+    repository=build/candidate
+    release="$version-$revision-rc.1"
 fi
-# Reject local checkout paths in the JVM, Android and native artifacts.
-python3 - <<'CHECK_PATHS'
+if [[ "$repository" != build/maven ]]; then
+    python3 -B verify-candidate.py "$repository" "$release"
+fi
+# Check the actual Maven payloads, even when other versions remain in build/libs.
+python3 - "$repository" "$release" <<'CHECK_PATHS'
+import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 from io import BytesIO
@@ -39,19 +46,24 @@ def check_paths(archive):
         if any(root in package.read(name) for name in package.namelist()):
             raise SystemExit(f"Build path in {archive.name}")
 
-aar_file = Path("build/outputs/aar/quickjs-ng-kt.aar")
-check_paths(aar_file)
+repository, version = sys.argv[1:]
+archives = []
+for directory in Path(repository).glob(f"it/skrape/quickjs-ng-kt*/{version}"):
+    resolved = version
+    if version.endswith("-SNAPSHOT"):
+        metadata = ET.parse(directory / "maven-metadata.xml")
+        resolved = metadata.findtext("versioning/snapshotVersions/snapshotVersion/value")
+    archives.extend(directory.glob(f"{directory.parent.name}-{resolved}*"))
+for archive in archives:
+    if archive.suffix in {".jar", ".klib", ".aar", ".zip"}:
+        check_paths(archive)
+
+aar_file, = (archive for archive in archives if archive.suffix == ".aar")
 with ZipFile(aar_file) as aar:
     abis = {name.split("/")[1] for name in aar.namelist() if name.endswith("/libquickjs_kt.so")}
     assert abis == {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}, abis
     with ZipFile(BytesIO(aar.read("classes.jar"))) as classes:
         assert classes.read("META-INF/quickjs-ng-kt/NOTICES.txt") == Path("build/NOTICES.txt").read_bytes()
     assert b"it.skrape.quickjs.Jni" in aar.read("proguard.txt")
-
-for archive in Path("build/libs").glob("*"):
-    if archive.suffix in {".jar", ".klib"}:
-        check_paths(archive)
-for archive in Path("build/distributions").glob("*.zip"):
-    check_paths(archive)
 CHECK_PATHS
 bash verify-consumer.sh
