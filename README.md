@@ -1,40 +1,121 @@
 # quickjs-ng-kt
 
-quickjs-ng-kt brings QuickJS-NG to Kotlin Multiplatform. It packages the native
-engine, its matching bytecode compiler and a small Kotlin API for trusted,
-synchronous JavaScript. [domBrowser](https://github.com/skrapeit/skrape.it/pull/357)
-uses the SDKs to run page scripts and supplies the DOM, browser APIs and isolation.
+**Run JavaScript from shared Kotlin code.** quickjs-ng-kt is a Kotlin Multiplatform
+wrapper for [QuickJS-NG](https://github.com/quickjs-ng/quickjs). Reuse a JavaScript
+rule from your web app on Android, iOS and the JVM, even offline. Gradle selects
+the right library for each [supported target](#supported-targets).
 
-## QuickJS-NG 0.18.0
+[Gradle setup](#add-the-gradle-dependency) · [Kotlin examples](#run-javascript-in-commonmain) · [skrape{it} and domBrowser](#how-skrapeit-uses-quickjs-ng) · [API guide](API.md)
 
-| Wrapper | Release path | Variants |
-| --- | --- | --- |
-| `0.18.0-1-SNAPSHOT` | Sonatype snapshots | macOS ARM64, Linux ARM64 and x64, with matching SDKs used in [PR #357](https://github.com/skrapeit/skrape.it/pull/357) |
-| `0.18.0-2` | [Manual Central validation](https://github.com/skrape-it/quickjs-ng-kt/actions/runs/50771834310) | Twelve Kotlin/Native targets, JVM, Android and three browser SDKs |
-| `0.18.0-3` | [Tag release](#publish-a-release-tag) | All of the above plus Kotlin/JS, Kotlin/WasmJS and Kotlin/WasmWASI |
+## Add the Gradle dependency
 
-## Build and verification
+In your KMP module's `build.gradle.kts`, add
+[quickjs-ng-kt from Maven Central](https://central.sonatype.com/artifact/it.skrape/quickjs-ng-kt)
+to `commonMain` once.
 
-Gradle runs the Kotlin build logic in [buildSrc](buildSrc/src/main/kotlin/tooling).
-Use `./gradlew -p buildSrc test` to run the release guard tests without credentials.
-The generated Gradle launchers remain the only scripts in this checkout.
-The optional integration check invokes the pinned skrape.it checkout's own build.
+```kotlin
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            implementation("it.skrape:quickjs-ng-kt:0.18.0-3")
+        }
+    }
+}
+```
 
-### Reproduce the local Maven test
+If Maven Central is missing from your project's repositories, add it in
+`settings.gradle.kts`.
 
-The publisher runs on Apple Silicon with macOS 14+, full Xcode including iOS,
-tvOS and watchOS SDKs, JDKs 25 and 17, Python 3 and Kotlin 2.5.0. Use JDK 25
-to run Gradle. Set `ANDROID_HOME` to an Android SDK with platform 37.0,
-build-tools 36.0.0 and NDK r30 (30.0.16248370). Use `ANDROID_NDK_HOME` for
-a standalone NDK. Building only the Android AAR skips the desktop toolchains.
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+    }
+}
+```
 
-Run `./gradlew verify` to provision the Kotlin/Native sysroots, build the
-artifacts, run macOS, JVM, Node.js and Wasmtime tests and stage into `build/maven`. The
-independent [consumer](consumer) links all twelve native executables, runs
-macOS, JVM, JS, WasmJS and WASI, builds the Android test APK, resolves the
-four SDK archives and compiles a script with the distributed host tool. No credentials are needed.
-To run additional tests with a matching Apple simulator or Android device, use
-`./gradlew iosSimulatorArm64Test` or `./gradlew -p consumer connectedAndroidDeviceTest`.
+The Android, JVM, Kotlin/Native, Kotlin/JS and Kotlin/WasmJS variants bundle
+the engine. [Kotlin/WasmWASI](#run-with-wasi) loads a separate prebuilt module.
+See the [sample KMP project](consumer/build.gradle.kts) for the full target
+configuration.
+
+## Run JavaScript in commonMain
+
+### Share a checkout rule across apps
+
+Your web shop charges €4.90 for shipping on orders under €50. Put the shop's
+JavaScript rule in `src/commonMain/kotlin/Shipping.kt` and call it from shared
+Kotlin code. Both amounts are in cents.
+
+```kotlin
+import it.skrape.quickjs.openQuickJs
+
+fun shippingFeesInCents(subtotals: List<Int>): List<Int> = openQuickJs().use { js ->
+    js.evaluate("function shipping(cents) { return cents >= 5000 ? 0 : 490 }")
+    subtotals.map { cents -> js.evaluate("shipping($cents)").toInt() }
+}
+
+fun main() {
+    println(shippingFeesInCents(listOf(4_999, 5_000))) // [490, 0]
+}
+```
+
+`openQuickJs()` creates a fresh JavaScript environment. Define `shipping` once,
+then call it for each cart in the same environment. `evaluate()` returns a
+Kotlin `String`, so the example uses `toInt()` for the fee.
+
+### Return available showtimes as JSON
+
+A cinema app needs the times of screenings with seats left. To return an array
+or object to Kotlin, use `JSON.stringify()` in the script. Add this second file
+as `src/commonMain/kotlin/Showtimes.kt`.
+
+```kotlin
+import it.skrape.quickjs.openQuickJs
+
+fun availableShowtimes(): String = openQuickJs().use { js ->
+    js.evaluate(
+        """
+        const shows = [
+            { time: "16:00", seats: 0 },
+            { time: "18:30", seats: 4 },
+            { time: "21:00", seats: 2 }
+        ]
+        JSON.stringify(shows.filter(show => show.seats > 0).map(show => show.time))
+        """.trimIndent()
+    )
+}
+```
+
+Calling `availableShowtimes()` returns `["18:30","21:00"]` as JSON text.
+
+### Running scripts safely
+
+- **Run trusted scripts only.** The checkout example passes integers. Never
+  interpolate arbitrary text into JavaScript source. The [API](API.md) runs
+  classic scripts without a sandbox, module loader or promise event loop.
+- Open, use and close each environment on the same thread. Evaluation is
+  synchronous, so keep long scripts off the UI thread.
+- `use` closes the environment even if a script throws. After a script error,
+  open a fresh environment.
+
+## How skrape{it} uses QuickJS-NG
+
+[skrape{it}](https://github.com/skrapeit/skrape.it) is a Kotlin library for web
+scraping. It fetches pages and lets you use CSS selectors to turn HTML into
+Kotlin values.
+
+quickjs-ng-kt supplies the native QuickJS-NG engine and matching bytecode
+compiler behind [skrape{it} Browser (`domBrowser()`)](https://github.com/skrapeit/skrape.it/blob/master/browser/dom/README.md).
+The headless browser adds a DOM and browser APIs and runs page scripts in an
+isolated process on supported Linux and macOS JVM hosts.
+
+For example, a cinema might load tomorrow's schedule only after a click.
+The [showtimes example](https://github.com/skrapeit/skrape.it/blob/master/browser/dom/README.md#read-tomorrows-showtimes)
+clicks the button, waits for the page to update and extracts the screenings
+that still have seats, all without installing Chromium.
+
+## Supported targets
 
 | KMP target | Bundled code |
 | --- | --- |
@@ -92,32 +173,43 @@ this variant directly. Test the staged pair with
 `./gradlew -p consumer -PlocalRelease=true wasmWasiWasmtimeProductionRun` after
 the stable rehearsal. Run the common tests with `./gradlew wasmWasiWasmtimeTest`.
 
-### Try the API
+## QuickJS-NG 0.18.0
 
-To try the local revision, point the consumer's filtered repository at
-`build/maven` and add the dependency to your common source set.
+| Wrapper | Release path | Variants |
+| --- | --- | --- |
+| `0.18.0-1-SNAPSHOT` | Sonatype snapshots | macOS ARM64, Linux ARM64 and x64, with matching SDKs used in [PR #357](https://github.com/skrapeit/skrape.it/pull/357) |
+| `0.18.0-2` | [Manual Central validation](https://github.com/skrape-it/quickjs-ng-kt/actions/runs/50771834310) | Twelve Kotlin/Native targets, JVM, Android and three browser SDKs |
+| `0.18.0-3` | [Tag release](#publish-a-release-tag) | All of the above plus Kotlin/JS, Kotlin/WasmJS and Kotlin/WasmWASI |
 
-```kotlin
-commonMain.dependencies {
-    implementation("it.skrape:quickjs-ng-kt:0.18.0-3-SNAPSHOT")
-}
-```
+## Build and verification
 
-```kotlin
-import it.skrape.quickjs.openQuickJs
+Gradle runs the Kotlin build logic in [buildSrc](buildSrc/src/main/kotlin/tooling).
+Use `./gradlew -p buildSrc test` to run the release guard tests without credentials.
+The generated Gradle launchers remain the only scripts in this checkout.
+The optional integration check invokes the pinned skrape.it checkout's own build.
 
-fun example(): String = openQuickJs().use { js ->
-    js.evaluate("let counter = 40")
-    js.evaluate("counter += 2")
-}
-```
+### Reproduce the local Maven test
 
-A realm must stay on the creating thread. Close it even on failure.
-After an evaluation error, open a fresh realm. This API
-converts the immediate completion value to a string. It has no module resolver,
-promise pump or host bindings. It is no security boundary for untrusted scripts.
-The browser's existing sandbox, module callbacks, action budgets and DOM stay in
-the worker.
+The publisher runs on Apple Silicon with macOS 14+, full Xcode including iOS,
+tvOS and watchOS SDKs, JDKs 25 and 17, Python 3 and Kotlin 2.5.0. Use JDK 25
+to run Gradle. Set `ANDROID_HOME` to an Android SDK with platform 37.0,
+build-tools 36.0.0 and NDK r30 (30.0.16248370). Use `ANDROID_NDK_HOME` for
+a standalone NDK. Building only the Android AAR skips the desktop toolchains.
+
+Run `./gradlew verify` to provision the Kotlin/Native sysroots, build the
+artifacts, run macOS, JVM, Node.js and Wasmtime tests and stage into `build/maven`. The
+independent [consumer](consumer) links all twelve native executables, runs
+macOS, JVM, JS, WasmJS and WASI, builds the Android test APK, resolves the
+four SDK archives and compiles a script with the distributed host tool. No credentials are needed.
+To run additional tests with a matching Apple simulator or Android device, use
+`./gradlew iosSimulatorArm64Test` or `./gradlew -p consumer connectedAndroidDeviceTest`.
+
+### Try a local snapshot
+
+The [consumer](consumer/build.gradle.kts) resolves the local snapshot from
+`build/maven` by default. After `./gradlew verify`, run
+`./gradlew -p consumer runJvmConsumer` to try the [sample](consumer/src/commonMain/kotlin/Main.kt).
+Use `-PcentralRelease=true` to try the stable release from Maven Central instead.
 
 ## Browser build tools
 
@@ -211,8 +303,8 @@ keeps SHA-256 and SHA-512. Repository metadata stays outside the ZIP.
 ### Publish a release tag
 
 **Pushing a new tag such as `0.18.0-3` publishes all variants and sources to
-Maven Central automatically.** The GitHub repository stays private. Use the
-exact `<upstream version>-<wrapper revision>` from `upstream.properties` with
+Maven Central automatically.** Use the exact
+`<upstream version>-<wrapper revision>` from `upstream.properties` with
 no `v` prefix. Only tag a reviewed commit at the tip of `main`.
 
 1. Review the [Central requirements](https://central.sonatype.org/publish/requirements/),
@@ -254,7 +346,7 @@ Test the release guards and both deployment modes offline with
 ## Snapshots
 
 The wrapper uses the [MIT license](LICENSE). Keep the upstream and Unicode
-notices when redistributing the native code. This repository stays private.
+notices when redistributing the native code.
 Snapshots are public, including source artifacts. They expire and may change.
 
 Dispatch the manual `snapshot.yml` workflow only when ready to publish all
@@ -263,7 +355,7 @@ local Maven consumer before uploading to the Sonatype snapshot repository.
 The workflow records the four SDK digests before upload. After the anonymous
 consumer has passed, use those pins for the public worker dependency.
 The [first verified snapshot](https://github.com/skrape-it/quickjs-ng-kt/actions/runs/50467950351)
-supplies the SDKs for [PR #357](https://github.com/skrapeit/skrape.it/pull/357).
+supplied the SDKs for [PR #357](https://github.com/skrapeit/skrape.it/pull/357).
 A new snapshot can replace the files at the same coordinates. Keep the
 published inputs available until the browser has moved to an immutable version.
 
