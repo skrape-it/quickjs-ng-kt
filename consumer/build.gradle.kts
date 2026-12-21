@@ -132,3 +132,17 @@ tasks.withType<WasmtimeExec>().configureEach {
     dependsOn("sdkWasmWasi")
     inputs.file(reactor)
 }
+
+tasks.register("verifyConsumer") {
+    group = "verification"
+    dependsOn("runJvmConsumer", "jsNodeProductionRun", "wasmJsNodeProductionRun", "wasmWasiWasmtimeProductionRun",
+        "assembleAndroidDeviceTest", "runDebugExecutableMacosArm64", linkConsumers, "sdkMacosArm64", "sdkLinuxX64", "sdkLinuxArm64")
+    val output = layout.buildDirectory.get().asFile
+    doLast {
+        val script = output.resolve("answer.js").apply { writeText("globalThis.answer = 42") }
+        val header = output.resolve("answer.h")
+        check(ProcessBuilder(output.resolve("sdk/macosArm64/qjsc").path, "-C", "-s", "-N", "answer_js",
+            "-o", header.path, script.path).inheritIO().start().waitFor() == 0)
+        check("answer_js_size" in header.readText())
+    }
+}

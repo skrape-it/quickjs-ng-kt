@@ -13,7 +13,14 @@ uses the SDKs to run page scripts and supplies the DOM, browser APIs and isolati
 | `0.18.0-2` | [Manual Central validation](https://github.com/skrape-it/quickjs-ng-kt/actions/runs/50771834310) | Twelve Kotlin/Native targets, JVM, Android and three browser SDKs |
 | `0.18.0-3` | [Tag release](#publish-a-release-tag) | All of the above plus Kotlin/JS, Kotlin/WasmJS and Kotlin/WasmWASI |
 
-## Reproduce the local Maven test
+## Build and verification
+
+Gradle runs the Kotlin build logic in [buildSrc](buildSrc/src/main/kotlin/tooling).
+Use `./gradlew -p buildSrc test` to run the release guard tests without credentials.
+The generated Gradle launchers remain the only scripts in this checkout.
+The optional integration check invokes the pinned skrape.it checkout's own build.
+
+### Reproduce the local Maven test
 
 The publisher runs on Apple Silicon with macOS 14+, full Xcode including iOS,
 tvOS and watchOS SDKs, JDKs 25 and 17, Python 3 and Kotlin 2.5.0. Use JDK 25
@@ -21,7 +28,7 @@ to run Gradle. Set `ANDROID_HOME` to an Android SDK with platform 37.0,
 build-tools 36.0.0 and NDK r30 (30.0.16248370). Use `ANDROID_NDK_HOME` for
 a standalone NDK. Building only the Android AAR skips the desktop toolchains.
 
-Run `bash verify.sh` to provision the Kotlin/Native sysroots, build the
+Run `./gradlew verify` to provision the Kotlin/Native sysroots, build the
 artifacts, run macOS, JVM, Node.js and Wasmtime tests and stage into `build/maven`. The
 independent [consumer](consumer) links all twelve native executables, runs
 macOS, JVM, JS, WasmJS and WASI, builds the Android test APK, resolves the
@@ -114,7 +121,7 @@ the worker.
 
 ## Browser build tools
 
-Resolve `it.skrape:quickjs-ng-kt:0.18.0-1-SNAPSHOT:macosArm64@zip` on the build host.
+Resolve `it.skrape:quickjs-ng-kt:0.18.0-3:macosArm64@zip` on the build host.
 The `linuxX64` and `linuxArm64` classifiers carry the respective target builds.
 Each ZIP includes `quickjs.h`, `libquickjs.a`, the MIT license and supplemental
 notices including Unicode v3. The macOS ZIP includes `qjsc`. Give the unpacked
@@ -129,7 +136,7 @@ npm). Use a local skrape.it Git checkout that contains the
 [reviewed browser revision](https://github.com/skrapeit/skrape.it/commit/130189a802936a383c926a27ab07d82afac5a155).
 
 ```sh
-bash verify-browser.sh ../skrape.it
+./gradlew -PlocalCandidate=true verifyBrowser -PbrowserCheckout=../skrape.it
 ```
 
 This first tests the wrapper and stages the release candidate
@@ -149,20 +156,20 @@ four checksum sidecars per file and the matching SHA-256 digests. The four
 SDKs must also match [the reviewed manifest](sdk.sha256) in Git. Cleaning
 the build directory cannot reset this check. Review new SDK hashes together
 with the worker pins under a new candidate version. For a repeat check on an
-existing staging directory, run `python3 -B verify-candidate.py build/candidate 0.18.0-3-rc.1`.
+existing staging directory, run `./gradlew -PlocalCandidate=true auditRelease`.
 
 The check rebuilds the embedded scripts and all three workers, runs the host
 worker and DOM JVM tests, then checks the bundle and its license notices.
 It never runs Linux executables or publishes any browser binaries. If the
 local build produces different archives, review the toolchain and the inputs
 before updating the version and hashes in the browser. Pin the reviewed
-browser commit in `verify-browser.sh` and update the link above together.
+browser commit in `buildSrc/src/main/kotlin/tooling/Verification.kt` and update the link above together.
 
 ## Release discipline
 
 `upstream.properties` pins the upstream version and exact archive SHA-256.
 The read-only weekly Actions workflow fails on release drift. Run
-`bash check-upstream.sh` for the same check locally. Review changes, license
+`./gradlew checkUpstream` for the same check locally. Review changes, license
 headers and Unicode data, verify the archive, then rebuild the library, SDKs,
 compiler, all browser bytecode and workers from that revision. Run consumer and
 browser tests before adopting a new engine. The wrapper suffix versions our API
@@ -170,19 +177,19 @@ independently of the upstream tag.
 
 ### Rehearse a stable release locally
 
-Run `ORG_GRADLE_PROJECT_localRelease=true bash verify.sh` to stage
+Run `./gradlew -PlocalRelease=true verify` to stage
 `it.skrape:quickjs-ng-kt:0.18.0-3` in `build/stable`. This checks the same
 SDK pins as the candidate, tests the consumer and leaves the staging tree
 unsigned. The root Javadoc JAR carries the [API guide](API.md) once. Each target's
 [required Javadoc JAR](https://central.sonatype.org/publish/requirements/) points
 to that version of the guide. Source archives for the root and Wasm-based targets
-carry the generator and pinned C build inputs. Regenerate `QuickJsBinary.kt` with
-`bash native/source.sh <version> <sha256>` using `upstream.properties`, then
-`bash native/web.sh build/source/<sha256>`. The audit rejects embedded engine
+carry the generator and pinned C build inputs. In an extracted sources JAR, compile the generator with
+`kotlinc tooling/*.kt -d generator.jar` and run `kotlin -classpath generator.jar tooling.WebEngineKt`
+to regenerate `build/web/generated/QuickJsBinary.kt`. The audit rejects embedded engine
 binaries in source archives and repeated copies of the guide.
 Candidate, stable and remote snapshot modes are mutually exclusive.
 To include the pinned domBrowser build, run
-`ORG_GRADLE_PROJECT_localRelease=true bash verify-browser.sh ../skrape.it`
+`./gradlew -PlocalRelease=true verifyBrowser -PbrowserCheckout=../skrape.it`
 instead.
 
 To produce an offline [Central bundle](https://central.sonatype.org/publish/publish-portal-upload/),
@@ -224,7 +231,7 @@ no `v` prefix. Only tag a reviewed commit at the tip of `main`.
 Tag updates, deletions and repeated runs cannot trigger another upload.
 If an upload times out, check the deployment ID in the [Central Portal](https://central.sonatype.com/publishing/deployments)
 before taking further action. For propagation delays, repeat only `verify-public`
-or run `bash verify-consumer.sh -PcentralRelease=true --refresh-dependencies`
+or run `./gradlew verifyPublishedRelease`
 from the released checkout.
 
 ### Manual approval and signing
@@ -242,7 +249,7 @@ to the last eight hex digits of a signing-capable key. Set the Actions variable
 `SIGNING_KEY_FINGERPRINT` to the 40 hex digits of the primary public key
 [distributed through a Central keyserver](https://central.sonatype.org/publish/requirements/gpg/).
 Test the release guards and both deployment modes offline with
-`bash .github/scripts/test-release.sh`.
+`./gradlew -p buildSrc test`.
 
 ## Snapshots
 
@@ -264,13 +271,13 @@ Configure `ORG_GRADLE_PROJECT_SONATYPEUSERNAME` and
 `ORG_GRADLE_PROJECT_SONATYPEPASSWORD` as Actions secrets with a Central Portal
 token for `it.skrape`. When rotating the token, update both values in
 [Actions secrets](https://github.com/skrape-it/quickjs-ng-kt/settings/secrets/actions). The publishing step rejects
-missing values and placeholders before invoking Gradle. It maps both secrets
+missing values and placeholders in Gradle before upload. It maps both secrets
 to Gradle credentials. No additional repository variables, environment or signing
 key are needed for this snapshot workflow.
 The release monitor has no publishing permissions.
 
 To publish from an authorized workstation, set `mavenCentralUsername` and
-`mavenCentralPassword` in the user's Gradle properties and run `bash verify.sh`
+`mavenCentralPassword` in the user's Gradle properties and run `./gradlew verify`
 first. Keep secrets out of the repository.
 
 ```sh

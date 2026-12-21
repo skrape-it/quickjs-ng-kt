@@ -10,9 +10,13 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: bash check-upstream.sh
+      - uses: actions/setup-java@v6
+        with:
+          distribution: liberica
+          java-version: 25
+      - run: ./gradlew checkUpstream

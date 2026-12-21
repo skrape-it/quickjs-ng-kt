@@ -17,10 +17,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Test release triggers and deployment modes offline
-        run: bash .github/scripts/test-release.sh
       - uses: ./.github/actions/toolchain
+      - name: Test the release guards and deployment modes
+        run: ./gradlew -p buildSrc test
       - name: Test the unpublished release with an independent consumer
-        env:
-          ORG_GRADLE_PROJECT_localRelease: "true"
-        run: bash verify.sh
+        run: ./gradlew -PlocalRelease=true verify
