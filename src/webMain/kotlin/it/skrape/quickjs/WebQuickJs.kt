@@ -32,7 +32,7 @@ private external interface Engine : JsAny {
     fun close(handle: Int)
 }
 
-// Only the JS host can instantiate a second Wasm module. Give WASI clocks and randomness,
+// The JS host instantiates the reactor. Give WASI clocks and randomness,
 // an empty environment and no file descriptors. Views must be renewed after memory growth.
 private fun instantiate(encoded: String): Engine = js("""
 (function() {

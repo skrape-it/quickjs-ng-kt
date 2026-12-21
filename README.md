@@ -11,7 +11,7 @@ uses the SDKs to run page scripts and supplies the DOM, browser APIs and isolati
 | --- | --- | --- |
 | `0.18.0-1-SNAPSHOT` | Sonatype snapshots | macOS ARM64, Linux ARM64 and x64, with matching SDKs used in [PR #357](https://github.com/skrapeit/skrape.it/pull/357) |
 | `0.18.0-2` | [Manual Central validation](https://github.com/skrape-it/quickjs-ng-kt/actions/runs/50771834310) | Twelve Kotlin/Native targets, JVM, Android and three browser SDKs |
-| `0.18.0-3` | [Tag release](#publish-a-release-tag) | All of the above plus Kotlin/JS and Kotlin/WasmJS |
+| `0.18.0-3` | [Tag release](#publish-a-release-tag) | All of the above plus Kotlin/JS, Kotlin/WasmJS and Kotlin/WasmWASI |
 
 ## Reproduce the local Maven test
 
@@ -22,10 +22,10 @@ build-tools 36.0.0 and NDK r30 (30.0.16248370). Use `ANDROID_NDK_HOME` for
 a standalone NDK. Building only the Android AAR skips the desktop toolchains.
 
 Run `bash verify.sh` to provision the Kotlin/Native sysroots, build the
-artifacts, run macOS, JVM and both Node.js test suites and stage into `build/maven`. The
+artifacts, run macOS, JVM, Node.js and Wasmtime tests and stage into `build/maven`. The
 independent [consumer](consumer) links all twelve native executables, runs
-macOS, JVM and both web consumers, builds the Android test APK, resolves all three SDK archives
-and compiles a script with the distributed host tool. No credentials are needed.
+macOS, JVM, JS, WasmJS and WASI, builds the Android test APK, resolves the
+four SDK archives and compiles a script with the distributed host tool. No credentials are needed.
 To run additional tests with a matching Apple simulator or Android device, use
 `./gradlew iosSimulatorArm64Test` or `./gradlew -p consumer connectedAndroidDeviceTest`.
 
@@ -38,6 +38,7 @@ To run additional tests with a matching Apple simulator or Android device, use
 | `jvm` | JDK 17+, JNI on macOS 14+ ARM64, glibc Linux x64 and ARM64, Windows x64 |
 | `android` | API 26+, AAR with JNI for arm64-v8a, armeabi-v7a, x86 and x86_64 |
 | `js`, `wasmJs` | The same QuickJS-NG engine compiled to WebAssembly, embedded in each web variant |
+| `wasmWasi` | Kotlin bindings and a matching `wasmWasi@zip` with the QuickJS reactor for Wasmtime |
 
 The JVM loader extracts the library to a temporary directory that must permit
 execution. On recent JDKs enable native access for the classpath with
@@ -59,13 +60,30 @@ scripts off the UI thread. Use a modern JS host with WebAssembly, Web Crypto,
 a Chromium-based browser). Allow WebAssembly compilation in the site's CSP.
 The WasmJS consumer also requires WasmGC. The host provides clocks and random
 bytes. QuickJS sees no host environment, filesystem, DOM or Node.js globals.
-A standalone `wasmWasi` application lacks the JS host used to instantiate and
-connect the second WebAssembly module.
 
 The build downloads the pinned WASI SDK 35 for Apple Silicon and verifies its
 SHA-256 before extraction. Set `WASI_SDK_PATH` to an existing matching SDK to
 reuse it. The web variants carry [additional notices](native/web-NOTICES.txt)
 in their `notices@txt` classifier. No engine download is needed at runtime.
+
+### Run with WASI
+
+The WASI variant runs the same API without Node.js, a browser or JNI. It needs a
+WASI Preview 1 host with WasmGC and multi-module linking. The [consumer](consumer/build.gradle.kts)
+uses Wasmtime 49.0.1. Resolve the common dependency as usual and the matching
+`it.skrape:quickjs-ng-kt:0.18.0-3:wasmWasi@zip`. Check the digest in
+[sdk.sha256](sdk.sha256), unpack the ZIP and keep `NOTICES.txt` with the engine.
+Load `quickjs.wasm` under the import name `quickjs` before the application.
+
+```sh
+wasmtime run --preload quickjs=quickjs.wasm app.wasm
+```
+
+The two modules have separate linear memories. The wrapper transfers UTF-8 data
+in eight-byte chunks. A host that can only run a single WASI module cannot run
+this variant directly. Test the staged pair with
+`./gradlew -p consumer -PlocalRelease=true wasmWasiWasmtimeProductionRun` after
+the stable rehearsal. Run the common tests with `./gradlew wasmWasiWasmtimeTest`.
 
 ### Try the API
 
@@ -125,9 +143,9 @@ the committed pins before extracting the native code. Only the dependency
 version and the snapshot filter in that temporary export change. The
 original source checkout and its committed archive digests are untouched.
 
-Before running the local consumer, the rehearsal checks all 17 publications
+Before running the local consumer, the rehearsal checks all 18 publications
 against their Gradle metadata. It requires the complete artifact list, all
-four checksum sidecars per file and the matching SHA-256 digests. The three
+four checksum sidecars per file and the matching SHA-256 digests. The four
 SDKs must also match [the reviewed manifest](sdk.sha256) in Git. Cleaning
 the build directory cannot reset this check. Review new SDK hashes together
 with the worker pins under a new candidate version. For a repeat check on an
@@ -155,8 +173,13 @@ independently of the upstream tag.
 Run `ORG_GRADLE_PROJECT_localRelease=true bash verify.sh` to stage
 `it.skrape:quickjs-ng-kt:0.18.0-3` in `build/stable`. This checks the same
 SDK pins as the candidate, tests the consumer and leaves the staging tree
-unsigned. Each publication carries sources and the same compact [API guide](API.md)
-in its Javadoc JAR.
+unsigned. The root Javadoc JAR carries the [API guide](API.md) once. Each target's
+[required Javadoc JAR](https://central.sonatype.org/publish/requirements/) points
+to that version of the guide. Source archives for the root and Wasm-based targets
+carry the generator and pinned C build inputs. Regenerate `QuickJsBinary.kt` with
+`bash native/source.sh <version> <sha256>` using `upstream.properties`, then
+`bash native/web.sh build/source/<sha256>`. The audit rejects embedded engine
+binaries in source archives and repeated copies of the guide.
 Candidate, stable and remote snapshot modes are mutually exclusive.
 To include the pinned domBrowser build, run
 `ORG_GRADLE_PROJECT_localRelease=true bash verify-browser.sh ../skrape.it`
@@ -173,8 +196,8 @@ variables `ORG_GRADLE_PROJECT_signingInMemoryKey` and
 ```
 
 This audits the staged artifacts again, signs a copy in `build/signed` and
-writes a ZIP under `build/central`. Revision 3 has 127 payloads (about 16.6 MB)
-in 17 publications. The ZIP contains 508 files including
+writes a ZIP under `build/central`. Revision 3 has 134 payloads (about 15.85 MB)
+in 18 publications. The ZIP contains 536 files including
 MD5, SHA-1 and a detached signature for each payload. The staging tree also
 keeps SHA-256 and SHA-512. Repository metadata stays outside the ZIP.
 
@@ -195,7 +218,7 @@ no `v` prefix. Only tag a reviewed commit at the tip of `main`.
    live tag, checkout and main SHA, tests the staged release, signs it offline
    and verifies the signatures against the published key before uploading.
 4. The workflow waits for Central to report `PUBLISHED`, then resolves the
-   public modules and verifies the three SDK digests through an independent
+   public modules and verifies the four SDK digests through an independent
    consumer. Switch domBrowser only after this check passes.
 
 Tag updates, deletions and repeated runs cannot trigger another upload.
@@ -230,7 +253,7 @@ Snapshots are public, including source artifacts. They expire and may change.
 Dispatch the manual `snapshot.yml` workflow only when ready to publish all
 variants publicly from `main`. Pushing a commit never publishes a snapshot. It tests a
 local Maven consumer before uploading to the Sonatype snapshot repository.
-The workflow records the three SDK digests before upload. After the anonymous
+The workflow records the four SDK digests before upload. After the anonymous
 consumer has passed, use those pins for the public worker dependency.
 The [first verified snapshot](https://github.com/skrape-it/quickjs-ng-kt/actions/runs/50467950351)
 supplies the SDKs for [PR #357](https://github.com/skrapeit/skrape.it/pull/357).

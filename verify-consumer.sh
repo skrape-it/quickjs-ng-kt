@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-./gradlew -p consumer "$@" runJvmConsumer jsNodeProductionRun wasmJsNodeProductionRun \
+./gradlew -p consumer "$@" runJvmConsumer jsNodeProductionRun wasmJsNodeProductionRun wasmWasiWasmtimeProductionRun \
     assembleAndroidDeviceTest runDebugExecutableMacosArm64 linkConsumers \
     sdkMacosArm64 sdkLinuxX64 sdkLinuxArm64
 sdk=consumer/build/sdk/macosArm64

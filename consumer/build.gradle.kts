@@ -1,8 +1,11 @@
+@file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.DEBUG
+import org.jetbrains.kotlin.gradle.targets.wasm.wasmtime.WasmtimeExec
 
 plugins {
     kotlin("multiplatform") version "2.5.0"
@@ -46,6 +49,7 @@ repositories {
     google()
 }
 
+val reactor = layout.buildDirectory.file("sdk/wasmWasi/quickjs.wasm")
 val linkConsumers = tasks.register("linkConsumers")
 
 kotlin {
@@ -65,6 +69,13 @@ kotlin {
     }
     wasmJs {
         nodejs()
+        binaries.executable()
+    }
+    wasmWasi {
+        wasmtime {
+            wasmtimeRunArgs.add("--preload")
+            wasmtimeRunArgs.add(reactor.map { "quickjs=${it.asFile.absolutePath}" })
+        }
         binaries.executable()
     }
     jvmToolchain(17)
@@ -98,23 +109,26 @@ kotlin {
 }
 
 val reviewedSdks = file("../sdk.sha256").readLines().associate { line ->
-    line.substringAfterLast('/').replace("-rc.1-", "-") to line.substringBefore(' ')
+    line.substringAfterLast('-').removeSuffix(".zip") to line.substringBefore(' ')
 }
-for (target in listOf("macosArm64", "linuxX64", "linuxArm64")) {
+for ((target, expectedDigest) in reviewedSdks) {
     val sdk = configurations.create("sdk" + target.replaceFirstChar(Char::uppercase))
     dependencies.add(sdk.name, "$coordinate:$target@zip")
     tasks.register<Sync>(sdk.name) {
         from(provider {
             val archive = sdk.singleFile
-            if (centralRelease || localRelease) {
-                val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
-                check(HexFormat.of().formatHex(digest) == reviewedSdks[archive.name]) {
-                    "Unreviewed browser SDK ${archive.name}"
-                }
+            val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+            check(HexFormat.of().formatHex(digest) == expectedDigest) {
+                "Unreviewed SDK ${archive.name}"
             }
             zipTree(archive)
         })
         into(layout.buildDirectory.dir("sdk/$target"))
         filesMatching("qjsc") { permissions { unix("755") } }
     }
+}
+
+tasks.withType<WasmtimeExec>().configureEach {
+    dependsOn("sdkWasmWasi")
+    inputs.file(reactor)
 }

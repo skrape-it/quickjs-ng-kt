@@ -1,11 +1,34 @@
 """Audit one local candidate before compiling or executing any of its SDKs."""
 import hashlib
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
+from zipfile import ZipFile
 
 MODULE = "quickjs-ng-kt"
+PROJECT = Path(__file__).parent
+WEB = {f"{MODULE}-js", f"{MODULE}-wasm-js", f"{MODULE}-wasm-wasi"}
 SIDECARS = {".md5", ".sha1", ".sha256", ".sha512"}
+
+
+def check_sources(path: Path, module: str) -> None:
+    with ZipFile(path) as source:
+        names = set(source.namelist())
+        if any(name.endswith(("QuickJsBinary.kt", ".wasm")) for name in names):
+            raise ValueError(f"Generated WebAssembly in sources for {module}")
+        if module in WEB | {MODULE} and not {"native/web.sh", "native/wasi.c", "upstream.properties"} <= names:
+            raise ValueError(f"Missing WebAssembly build inputs for {module}")
+
+
+def check_docs(path: Path, module: str, version: str) -> None:
+    with ZipFile(path) as docs:
+        if module == MODULE:
+            if docs.read("API.md") != (PROJECT / "API.md").read_bytes():
+                raise ValueError("Incomplete shared API guide")
+            return
+        link = f"https://repo.maven.apache.org/maven2/it/skrape/{MODULE}/{version}/{MODULE}-{version}-javadoc.jar"
+        if docs.namelist() != ["README.md"] or link not in docs.read("README.md").decode():
+            raise ValueError(f"Expected a single reference to the shared API guide in {module}")
 
 
 def audit(repository: Path, version: str) -> None:
@@ -13,20 +36,22 @@ def audit(repository: Path, version: str) -> None:
     if not version or version in {".", ".."} or Path(version).name != version or version.endswith("-SNAPSHOT"):
         raise ValueError("Expected a candidate version")
     modules = {m.name for m in root.glob(MODULE + "*") if (m / version).is_dir()}
-    web = {f"{MODULE}-js", f"{MODULE}-wasm-js"}
-    if len(modules) != 17 or not modules.issuperset(web | {MODULE}):
-        raise ValueError(f"Expected 17 publications including both web modules, found {sorted(modules)}")
+    if len(modules) != 18 or not modules.issuperset(WEB | {MODULE}):
+        raise ValueError(f"Expected 18 publications including JS, WasmJS and WASI, found {sorted(modules)}")
 
     expected = set()
     for module in modules:
         base = root / module / version
         prefix = f"{module}-{version}"
         expected.update(base / (prefix + suffix) for suffix in (".pom", ".module", "-notices.txt", "-sources.jar"))
+        check_sources(base / f"{prefix}-sources.jar", module)
         if not version.endswith("-rc.1"):
-            expected.add(base / (prefix + "-javadoc.jar"))
-        if module in web:
+            docs = base / f"{prefix}-javadoc.jar"
+            check_docs(docs, module, version)
+            expected.add(docs)
+        if module in WEB:
             bundled = (base / f"{prefix}-notices.txt").read_bytes()
-            if not bundled.endswith(Path(__file__).with_name("native").joinpath("web-NOTICES.txt").read_bytes()):
+            if not bundled.endswith((PROJECT / "native/web-NOTICES.txt").read_bytes()):
                 raise ValueError(f"Missing WebAssembly notices for {module}")
         metadata = json.loads((base / f"{prefix}.module").read_text())
         component = metadata["component"]
@@ -49,9 +74,11 @@ def audit(repository: Path, version: str) -> None:
                     raise ValueError(f"Metadata does not match {name}")
                 expected.add(path)
 
-    pins = Path(__file__).with_name("sdk.sha256").read_text()
-    if len(pins.splitlines()) != 3:
-        raise ValueError("Expected three reviewed SDKs")
+    pins = (PROJECT / "sdk.sha256").read_text()
+    if {line.rsplit("-", 1)[-1] for line in pins.splitlines()} != {
+        "macosArm64.zip", "linuxX64.zip", "linuxArm64.zip", "wasmWasi.zip"
+    }:
+        raise ValueError("Expected three native SDKs and the WASI reactor")
     for line in pins.splitlines():
         checksum, relative = line.split()
         pinned = Path(relative).parent.name
@@ -59,7 +86,11 @@ def audit(repository: Path, version: str) -> None:
             relative = relative.replace(pinned, version)
         artifact = repository / relative
         if artifact.parent != root / MODULE / version or hashlib.sha256(artifact.read_bytes()).hexdigest() != checksum:
-            raise ValueError(f"Unreviewed browser SDK {relative}")
+            raise ValueError(f"Unreviewed SDK {relative}")
+        if relative.endswith("-wasmWasi.zip"):
+            with ZipFile(artifact) as sdk:
+                if set(sdk.namelist()) != {"quickjs.wasm", "NOTICES.txt"}:
+                    raise ValueError("Incomplete WASI reactor archive")
         expected.add(artifact)
     files = {path for module in modules for path in (root / module / version).iterdir()}
     artifacts = {file for file in files if file.suffix not in SIDECARS}

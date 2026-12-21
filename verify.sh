@@ -16,7 +16,7 @@ for target in linux_x64 linux_arm64 mingw_x64 macos_arm64; do
         "$konan/bin/konanc" build/probe.kt -target "$target" -o build/probe
     fi
 done
-./gradlew jvmTest macosArm64Test jsNodeTest wasmJsNodeTest publishAllPublicationsToStagingRepository
+./gradlew jvmTest macosArm64Test jsNodeTest wasmJsNodeTest wasmWasiWasmtimeTest publishAllPublicationsToStagingRepository
 version=$(sed -n 's/^version=//p' upstream.properties)
 revision=$(sed -n 's/^revision=//p' upstream.properties)
 repository=build/maven

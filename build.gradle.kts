@@ -1,5 +1,10 @@
+@file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
+import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTestFramework
+import org.jetbrains.kotlin.gradle.tasks.Kotlin2JsCompile
 
 plugins {
     kotlin("multiplatform") version "2.5.0"
@@ -45,21 +50,24 @@ val prepareSource = tasks.register<Exec>("prepareSource") {
     commandLine("bash", "native/source.sh", upstream, pin.getProperty("sha256"))
 }
 
+val reactor = layout.buildDirectory.file("web/quickjs.wasm")
+val webSources = layout.buildDirectory.dir("web/generated")
 val buildWeb = tasks.register<Exec>("buildWeb") {
     dependsOn(prepareSource)
     inputs.dir(engineSource)
-    inputs.files("native/web.sh", "native/quickjs_kt.c", "native/quickjs_kt.h")
-    outputs.dir(layout.buildDirectory.dir("web/generated"))
+    inputs.files("native/web.sh", "native/wasi.c", "native/quickjs_kt.c", "native/quickjs_kt.h")
+    outputs.dir(webSources)
+    outputs.file(reactor)
     commandLine("bash", "native/web.sh", engineSource)
 }
 
+val webNoticeFile = layout.buildDirectory.file("web/NOTICES.txt")
 val webNotices = tasks.register("webNotices") {
-    val bundled = layout.buildDirectory.file("web/NOTICES.txt")
     val wasi = file("native/web-NOTICES.txt")
     dependsOn(prepareSource)
     inputs.files(notices, wasi)
-    outputs.file(bundled)
-    doLast { bundled.get().asFile.writeText(notices.get().asFile.readText() + "\n" + wasi.readText()) }
+    outputs.file(webNoticeFile)
+    doLast { webNoticeFile.get().asFile.writeText(notices.get().asFile.readText() + "\n" + wasi.readText()) }
 }
 
 val prepareNative = tasks.register<Exec>("prepareNative") {
@@ -113,10 +121,9 @@ kotlin {
         optimization.consumerKeepRules.file("native/consumer-rules.pro")
         compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
     }
-    for (web in listOf(js(), wasmJs())) {
-        web.nodejs()
-        web.compilerOptions.freeCompilerArgs.add("-Xklib-relative-path-base=$projectDir")
-    }
+    js { nodejs() }
+    wasmJs { nodejs() }
+    wasmWasi { wasmtime() }
     jvmToolchain(17)
     jvm { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
     for (platform in listOf(
@@ -144,7 +151,7 @@ kotlin {
         }
     }
     sourceSets {
-        webMain { kotlin.srcDir(buildWeb) }
+        webMain { kotlin.srcDir(buildWeb.map { webSources.get() }) }
         jvmMain {
             kotlin.srcDir("src/jniMain/kotlin")
             resources.srcDir(buildJni)
@@ -157,9 +164,48 @@ kotlin {
     }
 }
 
+tasks.withType<Kotlin2JsCompile>().configureEach {
+    compilerOptions.freeCompilerArgs.add("-Xklib-relative-path-base=$projectDir")
+}
+
+// Kotlin 2.5 exposes Wasmtime flags on run tasks only. Keep its native test reporter.
+tasks.withType<KotlinJsTest>().matching { it.name == "wasmWasiWasmtimeTest" }.configureEach {
+    dependsOn(buildWeb)
+    val launcher = file("native/test-wasi.sh")
+    inputs.files(reactor, launcher)
+    environment["QUICKJS_REACTOR"] = reactor.get().asFile.absolutePath
+    val executablePath = providers.provider { launcher.absolutePath }
+    doFirst {
+        val delegate = checkNotNull(testFramework)
+        environment["WASMTIME"] = delegate.executable.get()
+        testFramework = object : KotlinJsTestFramework by delegate {
+            override val executable = executablePath
+        }
+    }
+}
+
 val apiDocs = tasks.register<Jar>("apiDocs") {
     archiveClassifier.set("javadoc")
     from("API.md", "LICENSE")
+}
+
+val targetDocs = tasks.register<Zip>("targetDocs") {
+    archiveBaseName.set("target")
+    archiveClassifier.set("javadoc")
+    archiveExtension.set("jar")
+    inputs.property("version", project.version)
+    from("gradle/target-docs") { expand("version" to project.version) }
+}
+
+// Ship the generator and its inputs instead of base64 copies of the compiled engine.
+val engineSources = setOf("sourcesJar", "jsSourcesJar", "wasmJsSourcesJar", "wasmWasiSourcesJar")
+tasks.withType<org.gradle.jvm.tasks.Jar>().matching { it.name in engineSources }.configureEach {
+    exclude("**/QuickJsBinary.kt")
+    from("upstream.properties", "LICENSE", "QUICKJS-LICENSE")
+    from("native") {
+        into("native")
+        include("web.sh", "source.sh", "notices.py", "quickjs_kt.c", "quickjs_kt.h", "wasi.c")
+    }
 }
 
 publishing {
@@ -177,7 +223,7 @@ publishing {
         }
     }
     publications.withType<MavenPublication>().configureEach {
-        if (localRelease) artifact(apiDocs)
+        if (localRelease) artifact(if (name == "kotlinMultiplatform") apiDocs else targetDocs)
         pom {
             name.set("QuickJS-NG for Kotlin Multiplatform")
             description.set("Kotlin Multiplatform bindings and matching native SDKs for QuickJS-NG $upstream")
@@ -201,8 +247,8 @@ publishing {
                 developerConnection.set("scm:git:ssh://git@github.com/skrape-it/quickjs-ng-kt.git")
             }
         }
-        val web = name in setOf("js", "wasmJs")
-        artifact(if (web) layout.buildDirectory.file("web/NOTICES.txt") else notices) {
+        val web = name in setOf("js", "wasmJs", "wasmWasi")
+        artifact(if (web) webNoticeFile else notices) {
             builtBy(if (web) webNotices else prepareSource)
             classifier = "notices"
             extension = "txt"
@@ -221,6 +267,13 @@ for (target in listOf("macosArm64", "linuxX64", "linuxArm64")) {
     }
     publishing.publications.named<MavenPublication>("kotlinMultiplatform") { artifact(bundle) }
 }
+
+val bundleWasmWasi = tasks.register<Zip>("bundleWasmWasi") {
+    dependsOn(buildWeb, webNotices)
+    from(reactor, webNoticeFile)
+    archiveClassifier.set("wasmWasi")
+}
+publishing.publications.named<MavenPublication>("kotlinMultiplatform") { artifact(bundleWasmWasi) }
 
 // Sign a copy of the exact consumer-tested files. This task has no remote repository.
 if (localRelease) {

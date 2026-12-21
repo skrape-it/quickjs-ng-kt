@@ -25,6 +25,18 @@ class QuickJsTest {
     }
 
     @Test
+    fun roundTripsPartialWordsAndLargeUtf8Values() {
+        openQuickJs().use { js ->
+            for (size in 0..16) {
+                val value = "a".repeat(size)
+                assertEquals(value, js.evaluate("'$value'"))
+            }
+            val value = "🍐é中".repeat(8192)
+            assertEquals(value, js.evaluate("'$value'"))
+        }
+    }
+
+    @Test
     fun reportsErrorsAndClosesIdempotently() {
         val js = openQuickJs()
         js.use {

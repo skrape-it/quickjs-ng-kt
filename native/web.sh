@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the same C adapter for both Kotlin/JS and Kotlin/WasmJS.
+# Build one QuickJS reactor for Kotlin/JS, Kotlin/WasmJS and Kotlin/WasmWASI.
 set -euo pipefail
 src=$1
 out=build/web
@@ -17,8 +17,8 @@ grep -qx 'llvm: 5b10d2d74929' "$sdk/VERSION"
 "$sdk/bin/clang" -Os -flto -DNDEBUG -std=gnu11 -I"$src" \
     -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_SIGNAL -mexec-model=reactor \
     -Wl,-z,stack-size=2097152 -Wl,--strip-all \
-    -Wl,--export={malloc,free,qkt_open,qkt_close,qkt_eval,qkt_result,qkt_size,qkt_version} \
-    "$src"/{quickjs,libregexp,libunicode,dtoa}.c native/quickjs_kt.c \
+    -Wl,--export={malloc,free,qkt_open,qkt_close,qkt_eval,qkt_result,qkt_size,qkt_version,strlen,qkt_read,qkt_write} \
+    "$src"/{quickjs,libregexp,libunicode,dtoa}.c native/quickjs_kt.c native/wasi.c \
     -lwasi-emulated-process-clocks -lwasi-emulated-signal -o "$out/quickjs.wasm"
 {
     printf 'package it.skrape.quickjs\n\ninternal fun quickJsBinary(): String = "'
