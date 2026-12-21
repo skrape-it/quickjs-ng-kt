@@ -1,0 +1,79 @@
+name: Prepare QuickJS-NG release
+run-name: ${{ inputs.operation }} quickjs-ng-kt ${{ inputs.version }} at ${{ github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Rehearse locally, stage for manual approval on Central, or check a published release
+        required: true
+        type: choice
+        options: [rehearse, validate, verify-public]
+        default: rehearse
+      version:
+        description: Exact stable wrapper version from upstream.properties
+        required: true
+        type: string
+      commit:
+        description: Full reviewed main commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickjs-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'skrape-it/quickjs-ng-kt' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 55
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      REVIEWED_SHA: ${{ inputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the release identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-release.sh
+      - uses: ./.github/actions/toolchain
+      - name: Verify the anonymous consumer and SDKs after publication
+        if: inputs.operation == 'verify-public'
+        run: bash verify-consumer.sh -PcentralRelease=true --refresh-dependencies
+      - name: Build, audit and test the staged release
+        if: inputs.operation != 'verify-public'
+        env:
+          ORG_GRADLE_PROJECT_localRelease: "true"
+        run: bash verify.sh
+      - name: Sign the tested artifacts offline
+        if: inputs.operation == 'validate'
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGKEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGKEYID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGPASSWORD }}
+        run: |
+          : "${ORG_GRADLE_PROJECT_signingInMemoryKey:?Missing signing key}"
+          : "${ORG_GRADLE_PROJECT_signingInMemoryKeyPassword:?Missing signing passphrase}"
+          if [[ -z "$ORG_GRADLE_PROJECT_signingInMemoryKeyId" ]]; then
+            unset ORG_GRADLE_PROJECT_signingInMemoryKeyId
+          fi
+          ./gradlew --offline --no-daemon -PlocalRelease=true centralBundle
+      - name: Verify the bundle signatures and confirm the commit
+        if: inputs.operation == 'validate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ vars.SIGNING_KEY_FINGERPRINT }}
+        run: |
+          bash .github/scripts/verify-signatures.sh
+          bash .github/scripts/check-release.sh
+      - name: Upload for validation only
+        if: inputs.operation == 'validate'
+        env:
+          CENTRAL_USERNAME: ${{ secrets.ORG_GRADLE_PROJECT_SONATYPEUSERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.ORG_GRADLE_PROJECT_SONATYPEPASSWORD }}
+        run: bash .github/scripts/validate-central.sh

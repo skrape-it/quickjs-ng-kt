@@ -136,7 +136,8 @@ independently of the upstream tag.
 Run `ORG_GRADLE_PROJECT_localRelease=true bash verify.sh` to stage
 `it.skrape:quickjs-ng-kt:0.18.0-2` in `build/stable`. This checks the same
 SDK pins as the candidate, tests the consumer and leaves the staging tree
-unsigned. The two JAR publications also include [API documentation](API.md).
+unsigned. Each publication carries sources and the same compact [API guide](API.md)
+in its Javadoc JAR.
 Candidate, stable and remote snapshot modes are mutually exclusive.
 To include the pinned domBrowser build, run
 `ORG_GRADLE_PROJECT_localRelease=true bash verify-browser.sh ../skrape.it`
@@ -153,16 +154,39 @@ variables `ORG_GRADLE_PROJECT_signingInMemoryKey` and
 ```
 
 This audits the staged artifacts again, signs a copy in `build/signed` and
-writes a ZIP under `build/central`. The rehearsal counted 102 payloads
-(14,597,974 bytes) in 15 publications. The ZIP contains 408 files including
+writes a ZIP under `build/central`. The rehearsal counted 115 payloads
+(14,618,514 bytes) in 15 publications. The ZIP contains 460 files including
 MD5, SHA-1 and a detached signature for each payload. The staging tree also
 keeps SHA-256 and SHA-512. Repository metadata stays outside the ZIP.
 
-No task uploads a stable release. Before submitting a bundle, check the
-[Central requirements](https://central.sonatype.org/publish/requirements/),
-available quota, public signing key and all signatures. A rehearsal with a
-test key must stay local. After publication, resolve the immutable version
-in a clean consumer and recheck all three SDKs before switching domBrowser.
+### Stage and verify a stable release
+
+The [manual release workflow](.github/workflows/release.yml) accepts the exact
+stable version from `upstream.properties` (currently `0.18.0-2`) and the full
+reviewed SHA at the tip of `main`. Its default operation, `rehearse`, runs the
+local release checks without signing or uploading. Keep test keys local.
+
+1. Check the [Central requirements](https://central.sonatype.org/publish/requirements/)
+   and [available quota](https://central.sonatype.com/publishing/usage?org=skrape).
+   Publication makes all variants and sources public. The repository stays private.
+2. Reuse the two Central token secrets listed below. Supply the ASCII-armored key
+   and passphrase as Actions secrets `ORG_GRADLE_PROJECT_SIGNINGKEY` and
+   `ORG_GRADLE_PROJECT_SIGNINGPASSWORD`. For a signing subkey, also supply
+   `ORG_GRADLE_PROJECT_SIGNINGKEYID`. Set the Actions variable
+   `SIGNING_KEY_FINGERPRINT` to the 40 hex digits of the primary public key
+   [distributed through a Central keyserver](https://central.sonatype.org/publish/requirements/gpg/).
+3. Run `validate` with the reviewed inputs. It repeats the rehearsal, signs the
+   tested files offline, verifies each signature against the public key and uploads
+   the ZIP as [USER_MANAGED](https://central.sonatype.org/publish/publish-portal-api/).
+   The workflow stops at `VALIDATED`. If an upload times out, check existing
+   deployments before retrying.
+4. Compare the deployment ID, version, commit and contents with the run summary.
+   Publishing requires a separate decision in the [Central Portal](https://central.sonatype.com/).
+5. After propagation, run `verify-public` on the same revision. The independent
+   consumer resolves the release anonymously from Maven Central and checks the
+   three SDK digests before extraction. Switch domBrowser only after this passes.
+   To repeat locally at that commit, run
+   `bash verify-consumer.sh -PcentralRelease=true --refresh-dependencies`.
 
 ## Snapshots
 
@@ -187,8 +211,7 @@ token for `it.skrape`. When rotating the token, update both values in
 missing values and placeholders before invoking Gradle. It maps both secrets
 to Gradle credentials. No additional repository variables, environment or signing
 key are needed for this snapshot workflow.
-The release monitor has no publishing permissions. Stable releases need their
-own reviewed signing and deployment process.
+The release monitor has no publishing permissions.
 
 To publish from an authorized workstation, set `mavenCentralUsername` and
 `mavenCentralPassword` in the user's Gradle properties and run `bash verify.sh`

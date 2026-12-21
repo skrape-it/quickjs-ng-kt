@@ -155,7 +155,7 @@ publishing {
         }
     }
     publications.withType<MavenPublication>().configureEach {
-        if (localRelease && name in setOf("kotlinMultiplatform", "jvm")) artifact(apiDocs)
+        if (localRelease) artifact(apiDocs)
         pom {
             name.set("QuickJS-NG for Kotlin Multiplatform")
             description.set("Kotlin Multiplatform bindings and matching native SDKs for QuickJS-NG $upstream")

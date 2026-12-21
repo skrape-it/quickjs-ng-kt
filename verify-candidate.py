@@ -21,7 +21,7 @@ def audit(repository: Path, version: str) -> None:
         base = root / module / version
         prefix = f"{module}-{version}"
         expected.update(base / (prefix + suffix) for suffix in (".pom", ".module", "-notices.txt", "-sources.jar"))
-        if not version.endswith("-rc.1") and module in {MODULE, MODULE + "-jvm"}:
+        if not version.endswith("-rc.1"):
             expected.add(base / (prefix + "-javadoc.jar"))
         metadata = json.loads((base / f"{prefix}.module").read_text())
         component = metadata["component"]

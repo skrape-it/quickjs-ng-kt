@@ -1,0 +1,17 @@
+name: Prepare the publishing toolchain
+description: Install the wrapper's JDKs, Android SDK and pinned NDK.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: liberica
+        java-version: |
+          17
+          25
+    - uses: android-actions/setup-android@v4
+      with:
+        packages: "platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;30.0.16248370"
+    - name: Select NDK r30
+      shell: bash
+      run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"

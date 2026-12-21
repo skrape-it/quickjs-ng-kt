@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.DEBUG
@@ -10,11 +12,12 @@ plugins {
 val localCandidate = providers.gradleProperty("localCandidate").orNull == "true"
 val localRelease = providers.gradleProperty("localRelease").orNull == "true"
 val centralSnapshot = providers.gradleProperty("centralSnapshot").orNull == "true"
-require(listOf(localCandidate, localRelease, centralSnapshot).count { it } <= 1) {
+val centralRelease = providers.gradleProperty("centralRelease").orNull == "true"
+require(listOf(localCandidate, localRelease, centralSnapshot, centralRelease).count { it } <= 1) {
     "Choose a single publication mode. Release rehearsals must stay local."
 }
 val suffix = when {
-    localRelease -> ""
+    localRelease || centralRelease -> ""
     localCandidate -> "-rc.1"
     else -> "-SNAPSHOT"
 }
@@ -26,13 +29,14 @@ repositories {
         forRepository {
             maven {
                 url = when {
+                    centralRelease -> uri("https://repo.maven.apache.org/maven2/")
                     centralSnapshot -> uri("https://central.sonatype.com/repository/maven-snapshots/")
                     localRelease -> file("../build/stable").toURI()
                     localCandidate -> file("../build/candidate").toURI()
                     else -> file("../build/maven").toURI()
                 }
                 mavenContent {
-                    if (localRelease || localCandidate) releasesOnly() else snapshotsOnly()
+                    if (centralRelease || localRelease || localCandidate) releasesOnly() else snapshotsOnly()
                 }
             }
         }
@@ -84,11 +88,23 @@ kotlin {
     }
 }
 
+val reviewedSdks = file("../sdk.sha256").readLines().associate { line ->
+    line.substringAfterLast('/').replace("-rc.1-", "-") to line.substringBefore(' ')
+}
 for (target in listOf("macosArm64", "linuxX64", "linuxArm64")) {
     val sdk = configurations.create("sdk" + target.replaceFirstChar(Char::uppercase))
     dependencies.add(sdk.name, "$coordinate:$target@zip")
     tasks.register<Sync>(sdk.name) {
-        from(provider { zipTree(sdk.singleFile) })
+        from(provider {
+            val archive = sdk.singleFile
+            if (centralRelease || localRelease) {
+                val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+                check(HexFormat.of().formatHex(digest) == reviewedSdks[archive.name]) {
+                    "Unreviewed browser SDK ${archive.name}"
+                }
+            }
+            zipTree(archive)
+        })
         into(layout.buildDirectory.dir("sdk/$target"))
         filesMatching("qjsc") { permissions { unix("755") } }
     }
