@@ -1,16 +1,38 @@
 name: Check QuickJS-NG release
 on:
-  workflow_dispatch:
   schedule:
-    - cron: '17 6 * * 1'
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      rehearse:
+        description: Rebuild the current pins and run the tests without opening a PR
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: quickjs-upstream
+  cancel-in-progress: false
+
 jobs:
   compare:
+    if: github.repository == 'skrape-it/quickjs-ng-kt' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      revision: ${{ steps.plan.outputs.revision }}
+      sha: ${{ steps.plan.outputs.sha }}
+      build: ${{ steps.select.outputs.build }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -19,4 +41,127 @@ jobs:
         with:
           distribution: liberica
           java-version: 25
-      - run: ./gradlew checkUpstream
+      - name: Compare releases and hash the source archive
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REHEARSE: ${{ inputs.rehearse == true }}
+        run: ./gradlew --no-daemon planUpstreamUpdate -PrehearseUpstream="$REHEARSE"
+      - name: Skip versions already proposed, including closed PRs
+        id: select
+        if: steps.plan.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          REHEARSE: ${{ inputs.rehearse == true }}
+        run: |
+          existing=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
+            -f head="$GITHUB_REPOSITORY_OWNER:feat/quickjs-ng-$VERSION" --jq '.[0].html_url // empty')
+          if [[ -n "$existing" && "$REHEARSE" != true ]]; then
+            echo "Already proposed in $existing"
+          else
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: compare
+    if: needs.compare.outputs.build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      manifest: ${{ steps.pins.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - name: Test build and release logic
+        run: ./gradlew -p buildSrc test
+      - name: Build candidate SDKs with the independently pinned source
+        id: pins
+        env:
+          VERSION: ${{ needs.compare.outputs.version }}
+          REVISION: ${{ needs.compare.outputs.revision }}
+          SHA: ${{ needs.compare.outputs.sha }}
+          REHEARSE: ${{ inputs.rehearse == true }}
+        run: |
+          printf 'version=%s\nrevision=%s\nsha256=%s\n' "$VERSION" "$REVISION" "$SHA" > upstream.properties
+          ./gradlew -PlocalCandidate=true refreshSdkChecksums
+          if [[ "$REHEARSE" == true ]]; then
+            git diff --exit-code -- upstream.properties sdk.sha256
+          fi
+          echo "manifest=$(openssl base64 -A -in sdk.sha256)" >> "$GITHUB_OUTPUT"
+      - name: Verify the stable build, all SDK checksums and the independent KMP consumer
+        run: ./gradlew -PlocalRelease=true verify
+
+  propose:
+    needs: [compare, verify]
+    if: needs.verify.result == 'success' && inputs.rehearse != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      VERSION: ${{ needs.compare.outputs.version }}
+      SHA: ${{ needs.compare.outputs.sha }}
+      BRANCH: feat/quickjs-ng-${{ needs.compare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Accept only the two pin files on a fresh checkout
+        env:
+          MANIFEST: ${{ needs.verify.outputs.manifest }}
+          COMMIT_EMAIL: ${{ vars.UPSTREAM_COMMIT_EMAIL }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$SHA" =~ ^[0-9a-f]{64}$ ]]
+          printf 'version=%s\nrevision=1\nsha256=%s\n' "$VERSION" "$SHA" > upstream.properties
+          printf '%s' "$MANIFEST" | base64 --decode > "$RUNNER_TEMP/manifest"
+          candidate="$VERSION-1-rc.1"
+          for target in linuxArm64 linuxX64 macosArm64 wasmWasi; do
+            read -r checksum path
+            [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+            printf '%s  it/skrape/quickjs-ng-kt/%s/quickjs-ng-kt-%s-%s.zip\n' "$checksum" "$candidate" "$candidate" "$target"
+          done < "$RUNNER_TEMP/manifest" > sdk.sha256
+          cmp sdk.sha256 "$RUNNER_TEMP/manifest"
+          git config user.name 'Christian Dräger'
+          git config user.email "${COMMIT_EMAIL:?Set UPSTREAM_COMMIT_EMAIL}"
+          git switch -c "$BRANCH"
+          git add -- upstream.properties sdk.sha256
+          git diff --cached --check
+          git commit -m "Update QuickJS-NG to v$VERSION"
+          [[ $(git show -s --format='%an|%cn|%ae|%ce|%(trailers)') == "Christian Dräger|Christian Dräger|$COMMIT_EMAIL|$COMMIT_EMAIL|" ]]
+      - name: Propose the tested update without moving any existing branch or tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]] || {
+            echo "main changed during verification. Run again against the new commit."
+            exit 1
+          }
+          body="$RUNNER_TEMP/update.md"
+          {
+            echo "Update to [QuickJS-NG v$VERSION](https://github.com/quickjs-ng/quickjs/releases/tag/v$VERSION) for wrapper $VERSION-1."
+            echo
+            echo "[Tests and artifact checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) passed on the proposed pins."
+            echo "Review the source and four SDK checksums. Merging this PR does not publish a release."
+            echo
+            echo "### SHA-256"
+            echo
+            echo "    $SHA  quickjs-$VERSION.tar.gz"
+            sed 's/^/    /' sdk.sha256
+            echo
+            echo "### Upstream release notes"
+            echo
+            gh api "repos/quickjs-ng/quickjs/releases/tags/v$VERSION" --jq '(.body // "")[:6000]' | sed 's/^/    /'
+          } > "$body"
+          gh auth setup-git
+          if git ls-remote --exit-code origin "refs/heads/$BRANCH" >/dev/null; then
+            git fetch origin "refs/heads/$BRANCH"
+            [[ $(git rev-parse FETCH_HEAD^) == "$GITHUB_SHA" ]]
+            git diff --exit-code HEAD FETCH_HEAD
+          else
+            git push origin "HEAD:refs/heads/$BRANCH"
+          fi
+          gh pr create --draft --base main --head "$BRANCH" --title "Update QuickJS-NG to v$VERSION" --body-file "$body"

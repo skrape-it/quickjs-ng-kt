@@ -167,12 +167,3 @@ fun File.verifySignatures(version: String) {
         home.deleteRecursively()
     }
 }
-
-fun File.checkUpstream(version: String) {
-    val latest = runTool("curl", "-fsS", "--retry", "2", "--max-time", "20",
-        "https://api.github.com/repos/quickjs-ng/quickjs/releases/latest", capture = true)
-    val tag = json(latest)["tag_name"] as String
-    require(tag.matches(Regex("""v\d+\.\d+\.\d+""")))
-    check(tag == "v$version") { "QuickJS-NG upstream is $tag. Review the pinned v$version and its checksum." }
-    println("QuickJS-NG $tag matches the reviewed pin")
-}

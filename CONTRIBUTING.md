@@ -4,7 +4,7 @@ To use the published library in an app, follow the [Gradle setup](README.md#add-
 For changes to the wrapper, start with the [shared API](src/commonMain/kotlin/it/skrape/quickjs/QuickJs.kt)
 and its [cross-platform tests](src/commonTest/kotlin/QuickJsTest.kt).
 
-[Build and test](#build-and-verification) · [Browser SDKs](#browser-build-tools) · [domBrowser integration](#exercise-the-dom-browser) · [Releases](#releases) · [Snapshots](#snapshots)
+[Build and test](#build-and-verification) · [QuickJS-NG updates](#updating-quickjs-ng) · [Browser SDKs](#browser-build-tools) · [domBrowser integration](#exercise-the-dom-browser) · [Releases](#releases) · [Snapshots](#snapshots)
 
 ## Build and verification
 
@@ -62,6 +62,60 @@ host must support both modules. Run the common tests with
 [stable rehearsal](#rehearse-a-stable-release-locally), test the staged pair
 with `./gradlew -p consumer -PlocalRelease=true wasmWasiWasmtimeProductionRun`.
 
+## Updating QuickJS-NG
+
+The [upstream workflow](https://github.com/skrape-it/quickjs-ng-kt/actions/workflows/upstream.yml)
+checks the [latest stable release](https://github.com/quickjs-ng/quickjs/releases/latest)
+daily at 06:17 UTC. Use **Run workflow** on `main` to check now. Select
+**rehearse** to rebuild the current version, compare all five checksums and
+run the same tests without creating a branch or PR. For a local comparison
+only, run `./gradlew checkUpstream`. It fails if the versions differ.
+
+1. A Linux job compares the release tag with [upstream.properties](upstream.properties).
+   It stops when the version matches and rejects downgrades and malformed tags.
+   For a new release it computes the source archive's SHA-256 and starts the
+   wrapper at revision `1`. A PR already opened for this version, including a
+   closed one, skips the macOS build. Reopen a closed PR to resume review.
+2. A read-only macOS job downloads the source independently, checks the digest
+   and license, and builds the three native SDKs and the WASI module. It
+   regenerates [sdk.sha256](sdk.sha256) from the candidate ZIPs, then tests
+   the stable build and independent KMP consumer against those checksums.
+3. Only after the checks pass, a separate job creates a draft PR from
+   `feat/quickjs-ng-X.Y.Z` with the release notes, checksums and test run.
+   The job starts from a fresh checkout, validates the manifest and commits
+   only `upstream.properties` and `sdk.sha256`. It never force-pushes.
+
+**Review and release are separate.** Review the upstream diff, source archive,
+license headers and Unicode notices. A generated checksum records the downloaded
+bytes and does not establish their provenance. Check the linked test run, mark
+the draft ready and merge after review. Merging updates the source pins only.
+When ready, [publish a release tag](#publish-a-release-tag) manually. The update
+workflow has no publishing credentials and never creates tags or merges PRs.
+
+### Reproducing an update
+
+If a build fails before a PR is created, open the failed job's log. Check
+the source tag and archive digest from the comparison job and set `version`,
+`revision` and `sha256` in `upstream.properties` on a working branch. Resolve
+any license or build changes before regenerating the SDK pins.
+
+```sh
+./gradlew -p buildSrc test
+./gradlew -PlocalCandidate=true refreshSdkChecksums
+./gradlew -PlocalRelease=true verify
+```
+
+Inspect the diff before committing. Normal verification only reads the pins.
+The [domBrowser integration](#exercise-the-dom-browser) is a separate check
+against a reviewed skrape.it revision. Coordinate its three SDK digests,
+rebuild the worker and bytecode, and test the browser before adopting the
+published wrapper in skrape.it.
+
+The [workflow](.github/workflows/upstream.yml) uses the repository's
+`GITHUB_TOKEN` to open PRs. Keep PR creation enabled in the repository's
+Actions settings and set the repository variable `UPSTREAM_COMMIT_EMAIL` to
+the maintainer's Git email. Only the PR job requests write access.
+
 ## Browser build tools
 
 Resolve `it.skrape:quickjs-ng-kt:0.18.0-3:macosArm64@zip` on the build host.
@@ -111,13 +165,9 @@ and update the link above in the same change.
 
 ## Releases
 
-`upstream.properties` pins the upstream version and exact archive SHA-256.
-The read-only weekly Actions workflow fails on release drift. Run
-`./gradlew checkUpstream` for the same check locally. Review changes, license
-headers and Unicode data, verify the archive, then rebuild the library, SDKs,
-compiler, all browser bytecode and workers from that revision. Run consumer and
-browser tests before adopting a new engine. The wrapper suffix versions our API
-independently of the upstream tag.
+The wrapper version combines the [upstream version](#updating-quickjs-ng) and
+a wrapper revision. For wrapper-only releases, increment the revision while
+keeping the engine version and source digest unchanged.
 
 ### QuickJS-NG 0.18.0 release history
 

@@ -359,6 +359,21 @@ tasks.register("snapshotDigests") {
 }
 
 tasks.register("checkUpstream") { doLast { root.checkUpstream(upstream) } }
+tasks.register("planUpstreamUpdate") {
+    val rehearse = providers.gradleProperty("rehearseUpstream").map(String::toBooleanStrict).orElse(false)
+    val output = providers.environmentVariable("GITHUB_OUTPUT")
+    doLast { root.planUpstreamUpdate(pin, rehearse.get(), File(output.get())) }
+}
+
+// Only an explicit candidate build can replace the SDK pins. Normal verification always reads them.
+tasks.register("refreshSdkChecksums") {
+    if (localCandidate) dependsOn("bundleLinuxArm64", "bundleLinuxX64", "bundleMacosArm64", "bundleWasmWasi")
+    doLast {
+        require(localCandidate) { "Use -PlocalCandidate=true to regenerate sdk.sha256" }
+        root.writeCandidateChecksums(releaseVersion)
+    }
+}
+
 tasks.register("checkRelease") { doLast { root.checkRelease(stableVersion) } }
 tasks.register("verifySignatures") { doLast { root.verifySignatures(stableVersion) } }
 tasks.register("deployCentral") { doLast { root.deployCentral(stableVersion) } }

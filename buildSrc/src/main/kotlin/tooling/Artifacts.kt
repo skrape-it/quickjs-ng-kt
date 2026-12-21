@@ -83,7 +83,7 @@ private fun File.checkMetadata(targets: Set<String>, version: String): Set<File>
 
 private fun File.checkSdks(repository: File, version: String): List<File> {
     val pins = resolve("sdk.sha256").readLines()
-    val targets = setOf("macosArm64.zip", "linuxX64.zip", "linuxArm64.zip", "wasmWasi.zip")
+    val targets = sdkTargets.map { "$it.zip" }.toSet()
     check(pins.size == targets.size && pins.map { it.substringAfterLast('-') }.toSet() == targets)
     return pins.map { line ->
         val (digest, path) = line.split("  ")

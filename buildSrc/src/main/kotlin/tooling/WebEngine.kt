@@ -29,11 +29,12 @@ private fun File.extract(url: String, archive: String, sha: String, target: File
     runTool("tar", "-xf", tar.absolutePath, "--strip-components=1", "-C", target.absolutePath)
 }
 
+internal fun engineUrl(version: String) = "https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v$version"
+
 fun File.prepareEngine(version: String, sha: String, offline: Boolean) {
     require(sha.matches(Regex("[a-f0-9]{64}")))
     val source = resolve("build/source/$sha")
-    extract("https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v$version",
-        "quickjs-$version.tar.gz", sha, source, offline)
+    extract(engineUrl(version), "quickjs-$version.tar.gz", sha, source, offline)
     val license = source.resolve("LICENSE").readText()
     check(license.lines().map(String::trimEnd) == resolve("QUICKJS-LICENSE").readText().lines().map(String::trimEnd)) { "Review the upstream license" }
     val headers = listOf("quickjs.c", "quickjs.h", "quickjs-c-atomics.h", "libunicode.c",
